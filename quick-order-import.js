@@ -11,7 +11,7 @@
   const deliveries = ['Chưa rõ', 'Đã giao', 'Chưa giao', 'Đã hủy'];
   const money = value => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(value);
   const normalizeText = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().trim().replace(/\s+/g, ' ');
-  const state = { drafts: [], source: '', filter: 'all', saving: false, scanning: false, active: false, cards: new Map(), scanEpoch: 0, controller: null, pendingSave: null, recoveredUser: null };
+  const state = { drafts: [], source: '', filter: 'all', saving: false, scanning: false, active: false, cards: new Map(), expanded: new Map(), scanEpoch: 0, controller: null, pendingSave: null, recoveredUser: null };
   const element = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -51,6 +51,64 @@
   function currentUser() { return typeof activeUser !== 'undefined' ? activeUser?.id || null : null; }
   function sessionEpoch() { return typeof authEpoch === 'undefined' ? 0 : authEpoch; }
   function locked() { return state.saving || state.scanning || !!state.pendingSave; }
+  // Only explicitly approved, whole-product aliases, scoped to this account
+  // and browser. Never learn names, notes, prices or payment statuses.
+  const aliasKey = value => String(value || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi');
+  function aliasesStorageKey() {
+    const id = currentUser() || (isDemo() ? 'demo' : null);
+    return id ? 'kem-may.quick-order-aliases.v1:' + id : null;
+  }
+  function readAliases() {
+    try {
+      const key = aliasesStorageKey();
+      const rows = key && JSON.parse(localStorage.getItem(key) || '[]');
+      return Array.isArray(rows) ? rows.filter(row => row && typeof row.from === 'string' && typeof row.to === 'string' && row.from.length <= 160 && row.to.length <= 200).slice(0, 200) : [];
+    } catch { return []; }
+  }
+  function writeAliases(rows) {
+    try {
+      const key = aliasesStorageKey(); if (!key) return false;
+      localStorage.setItem(key, JSON.stringify(rows.slice(0, 200))); return true;
+    } catch { return false; }
+  }
+  function renderAliases() {
+    const list = byId('quickOrderAliasList');
+    list.replaceChildren();
+    const rows = readAliases();
+    for (const row of rows) {
+      const wrap = element('div', 'qo-alias-row');
+      const label = element('span', '', row.from + ' → ' + row.to);
+      const remove = element('button', 'secondary qo-text-button', 'Xóa'); remove.type = 'button';
+      remove.disabled = locked();
+      remove.addEventListener('click', () => {
+        if (locked()) return;
+        if (writeAliases(readAliases().filter(r => aliasKey(r.from) !== aliasKey(row.from)))) renderAliases();
+        else message('Không thể xóa quy tắc trên trình duyệt này.', true);
+      });
+      wrap.append(label, remove); list.append(wrap);
+    }
+    if (!rows.length) list.append(element('p', 'qo-subtle', 'Chưa có cách viết tắt đã ghi nhớ.'));
+    byId('quickOrderAliasTitle').textContent = 'Cách viết tắt đã nhớ (' + rows.length + ')';
+  }
+  function applyAlias(draft) {
+    const original = String(draft.item || '');
+    // Do not turn an unresolved sentence into a confirmed product.
+    const rule = original && !draft.issues.some(i => ['unparsed_text', 'multiple_money', 'missing_item'].includes(i.code))
+      ? readAliases().find(r => aliasKey(r.from) === aliasKey(original)) : null;
+    if (rule) { draft.item = rule.to; draft.aliasApplied = original; }
+    draft.originalItem = original;
+    return draft;
+  }
+  function rememberAlias(draft) {
+    const from = String(draft.originalItem || '').trim(), to = String(draft.item || '').trim();
+    if (!from || !to || from.length > 160 || to.length > 200 || aliasKey(from) === aliasKey(to) || locked() || !selectable(draft)) return;
+    if (!confirm('Ghi nhớ cách viết tắt sản phẩm?\n' + from + ' → ' + to + '\nChỉ áp dụng khi tên sản phẩm khớp hoàn toàn.')) return;
+    const rows = readAliases().filter(r => aliasKey(r.from) !== aliasKey(from));
+    if (!writeAliases([{from, to}, ...rows])) { message('Không thể ghi nhớ trên trình duyệt này.', true); return; }
+    message('Đã ghi nhớ: ' + from + ' → ' + to);
+    renderAliases(); updateCard(draft);
+  }
+
   function recoveryKey(userId) { return 'kem-may.quick-order-pending.v1:' + userId; }
   function clearRecovery(userId = currentUser()) {
     if (!userId || isDemo()) return;
@@ -92,6 +150,7 @@
       <textarea id="quickOrderText" rows="8" spellcheck="false" placeholder="Dán danh sách đơn hàng vào đây..." aria-describedby="quickOrderCount"></textarea>
       <div class="qo-input-meta" style="justify-content:flex-end"><span id="quickOrderCount">0 / 20.000</span></div>
       <div class="qo-paste-actions"><button type="button" class="secondary" id="quickOrderPaste">Dán từ bộ nhớ</button><button type="button" id="quickOrderScan"><span aria-hidden="true">✦</span> Quét danh sách</button></div>
+      <details class="qo-aliases"><summary id="quickOrderAliasTitle">Cách viết tắt đã nhớ (0)</summary><div id="quickOrderAliasList"></div></details>
     </div>
     <p class="qo-message" id="quickOrderMessage" role="status" aria-live="polite" hidden></p>
     <div class="qo-success" id="quickOrderSuccess" role="status" aria-live="polite" hidden></div>
@@ -157,15 +216,25 @@
     checkbox.setAttribute('aria-label', 'Chọn đơn ' + (index + 1) + ' của ' + (draft.name || 'khách chưa rõ'));
     choiceLabel.append(checkbox, element('span', '', 'Đơn ' + String(index + 1).padStart(2, '0')));
     const badge = element('span', 'qo-badge'); badge.dataset.qoBadge = '';
-    heading.append(choiceLabel, badge); card.append(heading);
+    const toggle = element('button', 'secondary qo-expand', 'Chi tiết ▾'); toggle.type = 'button'; toggle.dataset.qoToggle = draft.id;
+    toggle.setAttribute('aria-controls', 'qo-detail-' + draft.id);
+    heading.append(choiceLabel, badge, toggle); card.append(heading);
+    const summary = element('div', 'qo-card-preview'); summary.dataset.qoPreview = '';
+    const previewText = element('div', 'qo-preview-text');
+    previewText.append(element('strong', 'qo-preview-name'), element('span', 'qo-preview-item'));
+    summary.append(previewText, element('strong', 'qo-preview-price')); card.append(summary);
+    const detail = element('div', 'qo-detail'); detail.id = 'qo-detail-' + draft.id; card.append(detail);
+    if (!state.expanded.has(draft.id)) state.expanded.set(draft.id, !draft.saved && !!issuesFor(draft).length);
     const fields = element('fieldset', 'qo-fields'); fields.disabled = !!draft.saved;
     fields.append(draftField(draft, 'name', 'Tên khách'), draftField(draft, 'item', 'Hàng mua'),
       draftField(draft, 'amountVnd', 'Thành tiền · nghìn đồng'), draftField(draft, 'commissionVnd', 'Hoa hồng · nghìn đồng'),
       draftField(draft, 'pay', 'Thanh toán', 'text', payments), draftField(draft, 'del', 'Giao hàng', 'text', deliveries),
       draftField(draft, 'note', 'Ghi chú'));
-    card.append(fields);
-    const problems = element('ul', 'qo-issues'); problems.dataset.qoIssues = ''; card.append(problems);
-    const source = element('details', 'qo-source'); source.append(element('summary', '', 'Xem nội dung gốc'), element('pre', '', draft.sourceText)); card.append(source);
+    detail.append(fields);
+    const remember = element('button', 'secondary qo-remember', 'Ghi nhớ cách viết tắt'); remember.type = 'button'; remember.dataset.qoRemember = draft.id; detail.append(remember);
+    const aliasInfo = element('p', 'qo-subtle qo-alias-info'); detail.append(aliasInfo);
+    const problems = element('ul', 'qo-issues'); problems.dataset.qoIssues = ''; detail.append(problems);
+    const source = element('details', 'qo-source'); source.append(element('summary', '', 'Xem nội dung gốc'), element('pre', '', draft.sourceText)); detail.append(source);
     state.cards.set(draft.id, card);
     return card;
   }
@@ -179,6 +248,18 @@
     const badge = card.querySelector('[data-qo-badge]');
     badge.textContent = draft.saved ? (isDemo() ? 'Đã thêm vào demo' : 'Đã thêm') : valid ? 'Đủ thông tin' : 'Cần xem lại';
     card.classList.toggle('needs-review', !valid && !draft.saved); card.classList.toggle('is-saved', !!draft.saved);
+    const opened = !!state.expanded.get(draft.id);
+    card.querySelector('.qo-detail').hidden = !opened;
+    const toggle = card.querySelector('[data-qo-toggle]');
+    toggle.setAttribute('aria-expanded', String(opened)); toggle.textContent = opened ? 'Thu gọn ▴' : 'Chi tiết ▾';
+    card.querySelector('.qo-preview-name').textContent = draft.name || 'Chưa rõ khách';
+    card.querySelector('.qo-preview-item').textContent = draft.item || 'Chưa rõ sản phẩm';
+    card.querySelector('.qo-preview-price').textContent = Number.isSafeInteger(draft.amountVnd) && draft.amountVnd >= 0 ? money(draft.amountVnd) : 'Thiếu giá';
+    const remember = card.querySelector('[data-qo-remember]');
+    const from = String(draft.originalItem || '').trim(), to = String(draft.item || '').trim();
+    remember.hidden = draft.saved || !from || !to || from.length > 160 || to.length > 200 || aliasKey(from) === aliasKey(to) || readAliases().some(r => aliasKey(r.from) === aliasKey(from) && r.to === to);
+    remember.disabled = locked() || !eligible;
+    const info = card.querySelector('.qo-alias-info'); info.textContent = draft.aliasApplied ? 'Đã áp dụng cách viết tắt: ' + draft.aliasApplied : ''; info.hidden = !info.textContent;
     const problems = card.querySelector('[data-qo-issues]');
     problems.replaceChildren(...issues.map(issue => element('li', '', issue.message))); problems.hidden = valid || !!draft.saved;
     card.querySelector('fieldset').disabled = !!draft.saved || locked();
@@ -221,11 +302,13 @@
     byId('quickOrderClear').disabled = locked() || !sourceInput.value;
     manualButton.disabled = openButton.disabled = locked();
     sourceInput.disabled = locked();
+    renderAliases();
     view.setAttribute('aria-busy', String(state.scanning || state.saving));
     if (changed) message('Nội dung đã thay đổi. Bấm Quét danh sách để cập nhật các đơn.', false);
   }
   function renderCards() {
     state.cards.clear(); cards.replaceChildren();
+    const ids = new Set(state.drafts.map(d => d.id)); for (const id of state.expanded.keys()) if (!ids.has(id)) state.expanded.delete(id);
     state.drafts.forEach((draft, index) => {
       if (state.filter === 'review' && (draft.saved || !issuesFor(draft).length)) return;
       cards.append(makeCard(draft, index)); updateCard(draft);
@@ -257,7 +340,7 @@
     } catch { sourceInput.focus(); message('Chạm giữ trong ô nhập và chọn Dán, hoặc dùng Ctrl/Cmd + V.'); }
   });
   function prepareDraft(draft) {
-    const next = { ...draft, id: crypto.randomUUID(), importId: crypto.randomUUID(), commissionVnd: 0, saved: false, reviewed: false, issues: [...(draft.issues || [])] };
+    const next = applyAlias({ ...draft, id: crypto.randomUUID(), importId: crypto.randomUUID(), commissionVnd: 0, saved: false, reviewed: false, issues: [...(draft.issues || [])] });
     const currentOrders = typeof orders !== 'undefined' && (isDemo() || canSave()) ? orders : [];
     if (currentOrders.some(order => normalizeText(order.name) === normalizeText(next.name) && normalizeText(order.item) === normalizeText(next.item) && Math.round(order.price * 1000) === next.amountVnd)) {
       next.issues.push({ code: 'existing_duplicate', message: 'Đã có đơn cùng khách, sản phẩm và số tiền trong danh sách. Hãy kiểm tra trước khi thêm lại.' });
@@ -331,6 +414,10 @@
     if (select) { const draft = state.drafts.find(row => row.id === select.dataset.qoSelect); if (draft && selectable(draft)) draft.selected = select.checked; updateSummary(); }
   });
   view.addEventListener('click', event => {
+    const toggle = event.target.closest('[data-qo-toggle]');
+    if (toggle) { const draft = state.drafts.find(row => row.id === toggle.dataset.qoToggle); if (draft) { state.expanded.set(draft.id, !state.expanded.get(draft.id)); updateCard(draft); } return; }
+    const remember = event.target.closest('[data-qo-remember]');
+    if (remember) { const draft = state.drafts.find(row => row.id === remember.dataset.qoRemember); if (draft) rememberAlias(draft); return; }
     const filter = event.target.closest('[data-qo-filter]');
     if (filter) { state.filter = filter.dataset.qoFilter; for (const button of view.querySelectorAll('[data-qo-filter]')) button.setAttribute('aria-pressed', String(button === filter)); renderCards(); }
   });
@@ -343,7 +430,7 @@
   });
   byId('quickOrderNew').addEventListener('click', () => {
     if (locked() || (hasPending() && !confirm('Bỏ các đơn chưa thêm để nhập đợt mới?'))) return;
-    state.drafts = []; state.source = ''; sourceInput.value = ''; state.cards.clear(); cards.replaceChildren();
+    state.drafts = []; state.source = ''; sourceInput.value = ''; state.expanded.clear(); state.cards.clear(); state.expanded.clear(); cards.replaceChildren();
     byId('quickOrderResults').hidden = true; byId('quickOrderSuccess').hidden = true; message(''); updateCount(); sourceInput.focus();
   });
   saveButton.addEventListener('click', async () => {
