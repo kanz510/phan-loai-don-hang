@@ -256,4 +256,17 @@ test('V4 explicitly calculates two variant prices, add-on and deposit without ne
   assert.equal(one('Ngọc lấy son 340k, cọc 500k').amountVnd, null);
   assert.equal(one('Ngọc lấy son 340k, thêm túi chưa rõ giá, cọc 200k').amountVnd, null);
 });
+test('V4 accepts sentence-ending punctuation from the exact copied example', () => {
+  for (const ending of ['.', '!', '?', '。', '...', '']) {
+    const source = 'Ngọc lấy Dior 029 và 009 mỗi cây 340k, thêm túi 50k, cọc 200k, mai ship COD' + ending;
+    const d = one(source);
+    assert.equal(d.sourceText, source);
+    assert.equal(d.amountVnd, 730000);
+    assert.equal(d.pay, 'COD');
+    assert.ok(d.note.includes('530.000đ'));
+  }
+  assert.equal(one('Ngọc lấy son 340k, cọc 200k.').amountVnd, 340000);
+  assert.equal(one('Ngọc lấy son 340k, thêm túi 50.000đ.').amountVnd, 390000);
+  assert.equal(one('Ngọc lấy son 340k, cọc 500k.').amountVnd, null);
+});
 console.log('\n' + checks + ' parser checks passed.');
