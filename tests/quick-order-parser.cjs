@@ -224,4 +224,24 @@ test('empty input and explicit limits fail without truncation', () => {
   assert.throws(() => parser.parse(Array.from({ length: 101 }, (_, index) => 'Khách ' + index + '\nSon 1k').join('\n\n')), /100 đơn/);
 });
 
+test('adjacent conversational orders never merge and preserve the exact total', () => {
+  const rows = parser.parse('Quỳnh mua túi hãng 500k\nHoa mua son dior 460k (mai ship cod)').drafts;
+  assert.deepEqual(rows.map(d => [d.name, d.item, d.amountVnd, d.pay, d.note, d.issues.length]), [
+    ['Quỳnh', 'túi hãng', 500000, 'Chưa rõ', '', 0],
+    ['Hoa', 'son dior', 460000, 'COD', 'mai ship cod', 0]
+  ]);
+  assert.equal(rows.reduce((sum, d) => sum + d.amountVnd, 0), 960000);
+});
+test('ambiguous conversational orders stay separate and remain eligible for AI review', () => {
+  const rows = parser.parse('Lan lấy kem 225k nha\nHoa mua son Dior 460k').drafts;
+  assert.equal(rows.length, 2);
+  assert.ok(codes(rows[0]).includes('unparsed_text'));
+  assert.equal(rows[1].amountVnd, 460000);
+});
+test('a price accidentally assigned to the customer blocks automatic selection', () => {
+  const row = one('Quỳnh túi hãng 500k\nHoa son Dior 460k');
+  assert.equal(row.amountVnd, null);
+  assert.ok(codes(row).includes('unparsed_text'));
+  assert.ok(codes(row).includes('multiple_money'));
+});
 console.log('\n' + checks + ' parser checks passed.');
