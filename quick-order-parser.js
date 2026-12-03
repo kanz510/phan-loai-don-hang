@@ -315,7 +315,8 @@
   function calculatedOrder(source, index) {
     const annotations = extractParenthetical(source);
     if (annotations.unbalanced || /[\n\t|]/.test(source)) return null;
-    const natural = naturalOrder(annotations.text);
+    // Sentence-ending punctuation is not part of a price or delivery instruction.
+    const natural = naturalOrder(annotations.text.replace(/[.!?。！？]+\s*$/u, '').trim());
     if (!natural || /\s+(?:mua|lấy|lay|đặt|dat|chốt|chot|order)\s+/iu.test(natural.item)) return null;
     const parts = natural.item.split(/,\s*|\s*;\s*/).map(clean);
     if (parts.length < 2 || parts.some(p => !p)) return null;
