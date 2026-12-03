@@ -244,4 +244,16 @@ test('a price accidentally assigned to the customer blocks automatic selection',
   assert.ok(codes(row).includes('unparsed_text'));
   assert.ok(codes(row).includes('multiple_money'));
 });
+test('V4 explicitly calculates two variant prices, add-on and deposit without netting the order total', () => {
+  const d = one('Ngọc lấy Dior 029 và 009 mỗi cây 340k, thêm túi 50k, cọc 200k, mai ship COD');
+  assert.equal(d.name, 'Ngọc');
+  assert.equal(d.item, 'Dior 029 + Dior 009 + túi');
+  assert.equal(d.amountVnd, 730000);
+  assert.equal(d.pay, 'COD');
+  assert.ok(d.note.includes('530.000đ'));
+  assert.ok(d.note.includes('200.000đ'));
+  assert.ok(codes(d).includes('calculated_total'));
+  assert.equal(one('Ngọc lấy son 340k, cọc 500k').amountVnd, null);
+  assert.equal(one('Ngọc lấy son 340k, thêm túi chưa rõ giá, cọc 200k').amountVnd, null);
+});
 console.log('\n' + checks + ' parser checks passed.');

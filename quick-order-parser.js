@@ -304,7 +304,72 @@
     return fields;
   }
 
+  // V4: only calculate when the entire source matches an explicit arithmetic
+  // grammar. Unknown fragments, ambiguous unit prices and deposits above total
+  // fall back to the existing AI/review path. Never infer quantities or prices.
+  function explicitMoney(value) {
+    const s = clean(value), matches = findMoney(s, false);
+    return matches.length === 1 && matches[0].raw.trim() === s &&
+      Number.isSafeInteger(matches[0].amount) && matches[0].amount >= 0 ? matches[0].amount : null;
+  }
+  function calculatedOrder(source, index) {
+    const annotations = extractParenthetical(source);
+    if (annotations.unbalanced || /[\n\t|]/.test(source)) return null;
+    const natural = naturalOrder(annotations.text);
+    if (!natural || /\s+(?:mua|lấy|lay|đặt|dat|chốt|chot|order)\s+/iu.test(natural.item)) return null;
+    const parts = natural.item.split(/,\s*|\s*;\s*/).map(clean);
+    if (parts.length < 2 || parts.some(p => !p)) return null;
+    const first = parts.shift();
+    const same = first.match(/^(.+?)\s+(\d{2,4})\s+và\s+(\d{2,4})\s+mỗi\s+(?:cây|thỏi|chai|lọ|hộp|cái|chiếc|sản phẩm)\s+(.+)$/iu);
+    const amountAndItem = value => {
+      const tokens = findMoney(value, false);
+      if (tokens.length !== 1 || clean(value.slice(tokens[0].index + tokens[0].length))) return null;
+      const item = clean(value.slice(0, tokens[0].index)).replace(/\s+(?:giá|tổng|thành tiền)$/iu, '');
+      if (!item || /^(?:khách|chị|anh|bé|cô|em)\s+/iu.test(item) || /\b\d+\s*(?:x|cây|chai|hộp|sp)\b/iu.test(item) || isUnitPrice(value)) return null;
+      const amount = explicitMoney(tokens[0].raw);
+      return amount === null ? null : { item, amount };
+    };
+    let rows;
+    if (same) {
+      const amount = explicitMoney(same[4]);
+      if (amount === null || same[2] === same[3]) return null;
+      rows = [{item: clean(same[1]) + ' ' + same[2], amount}, {item: clean(same[1]) + ' ' + same[3], amount}];
+    } else {
+      const row = amountAndItem(first);
+      if (!row) return null;
+      rows = [row];
+    }
+    let deposit = null, deliveryNote = '';
+    for (const part of parts) {
+      const extra = part.match(/^thêm\s+(.+)$/iu);
+      const prepaid = part.match(/^(?:đã\s+)?cọc\s+(.+?)(?:\s+rồi)?$/iu);
+      if (extra && deposit === null && !deliveryNote) {
+        const row = amountAndItem(extra[1]); if (!row) return null;
+        rows.push(row);
+      } else if (prepaid && deposit === null && !deliveryNote) {
+        deposit = explicitMoney(prepaid[1]); if (deposit === null) return null;
+      } else if (!deliveryNote && /^(?:(?:mai|ngày mai|hôm nay|tối nay)\s+)?(?:ship|gửi|giao)\s+COD$/iu.test(part)) {
+        deliveryNote = part;
+      } else return null;
+    }
+    if (rows.length < 2 && deposit === null) return null;
+    const total = rows.reduce((sum, row) => sum + row.amount, 0);
+    if (!Number.isSafeInteger(total) || total > MAX_AMOUNT_VND || (deposit !== null && deposit > total)) return null;
+    const fmt = v => new Intl.NumberFormat('vi-VN').format(v) + 'đ';
+    const note = annotations.notes.concat([rows.map(row => row.item + ': ' + fmt(row.amount)).join(' + ') + ' = ' + fmt(total)]);
+    if (deposit !== null) note.push('Đã cọc: ' + fmt(deposit), 'Còn phải thu: ' + fmt(total - deposit));
+    if (deliveryNote) note.push(deliveryNote);
+    const statuses = getStatuses(deliveryNote + ' ' + annotations.notes.filter(n => !/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(fold(n))).join(' '));
+    const draft = {id:'quick-draft-' + (index + 1), sourceText:source, name:natural.name, item:rows.map(row => row.item).join(' + '),
+      amountVnd:total, candidateAmountVnd:total, priceBasis:'total', pay:statuses.pay, del:statuses.del,
+      note:note.join('\n'), issues:[issue('calculated_total','Thành tiền được tính từ các giá ghi rõ. Kiểm tra phép tính trong ghi chú trước khi thêm.'), ...statuses.issues]};
+    draft.issues = validateDraft(draft);
+    return draft;
+  }
+
   function makeDraft(fields, sourceText, index) {
+    const calculated = calculatedOrder(sourceText, index);
+    if (calculated) return calculated;
     const annotations = extractParenthetical(sourceText);
     const customer = extractParenthetical(fields.name);
     const product = extractParenthetical(fields.item);
