@@ -95,6 +95,47 @@ test('automatic AI receives only the failed paragraph and is confirmed once with
   assert.equal(app.calls.saves[0][1].price, 225);
 });
 
+test('automatic AI keeps verified gross amount and deposit notes, with one confirmation for the batch', async () => {
+  const note = '2 × 340.000đ = 680.000đ\nĐã cọc: 200.000đ\nCòn phải thu: 480.000đ\nmai ship COD';
+  const app = boot({ fetchAI: request => ({ ok: true, json: async () => ({ segments: request.body.segments.map(segment => ({
+    id: segment.id, remainingText: '', drafts: [{ sourceText: segment.sourceText, name: 'Ngọc', item: '2 cây Dior 029',
+      amountVnd: 680000, candidateAmountVnd: 680000, priceBasis: 'total', pay: 'COD', del: 'Chưa rõ', note,
+      issues: [{ code: 'calculated_total', message: 'Thành tiền được tính từ số lượng và đơn giá trong nội dung gốc.' }] }]
+  })) }) }) });
+  app.paste('Lan\tSon Dior 340k\nNgọc lấy 2 cây Dior 029, giá 340k/cây, em đã cọc 200k; mai ship COD nhé.'); await flush();
+  assert.equal(app.calls.ai.length, 1);
+  assert.equal(app.calls.ai[0].body.segments.length, 1);
+  assert.equal(app.document.querySelectorAll('.qo-card').length, 2);
+  const card = app.document.querySelectorAll('.qo-card')[1];
+  assert.equal(card.querySelector('[data-qo-field="amountVnd"]').value, '680');
+  assert.equal(card.querySelector('[data-qo-field="note"]').value, note);
+  assert.equal(card.querySelector('.qo-detail').hidden, false);
+  assert.match(card.querySelector('[data-qo-issues]').textContent, /đơn giá trong nội dung gốc/);
+  assert.equal(app.document.querySelectorAll('[data-qo-review]').length, 0);
+  assert.equal(app.calls.confirms.length, 0);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.confirms.length, 1);
+  assert.equal(app.calls.saves[0][1].price, 680);
+  assert.equal(app.calls.saves[0][1].note, note);
+});
+
+test('unresolved AI arithmetic stays unselectable even with a candidate price or batch confirmation', async () => {
+  const app = boot({ fetchAI: request => ({ ok: true, json: async () => ({ segments: request.body.segments.map(segment => ({
+    id: segment.id, remainingText: '', drafts: [{ sourceText: segment.sourceText, name: 'Ngọc', item: 'Dior 029',
+      amountVnd: null, candidateAmountVnd: 340000, priceBasis: 'unit', pay: 'COD', del: 'Chưa rõ', note: 'cọc 200k',
+      issues: [{ code: 'ambiguous_calculation', message: 'Chưa rõ số lượng để tính thành tiền.' }] }]
+  })) }) }) });
+  app.paste('Ngọc\tDior 029 340k/cây, cọc 200k, COD'); await flush();
+  assert.equal(app.calls.ai.length, 1);
+  assert.equal(app.document.querySelector('[data-qo-field="amountVnd"]').value, '');
+  assert.match(app.document.querySelector('[data-qo-issues]').textContent, /Chưa rõ số lượng/);
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 0 đơn');
+  assert.equal(app.byId('quickOrderSave').disabled, true);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.saves.length, 0);
+  assert.equal(app.calls.confirms.length, 0);
+});
+
 test('AI failure preserves correct local results and leaves unresolved fields editable', async () => {
   const app = boot(); app.paste('Lan\tSon Dior 340k\nHoa lấy kem 225k nha'); await flush();
   assert.equal(app.calls.ai.length, 1);

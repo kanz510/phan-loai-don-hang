@@ -179,6 +179,26 @@
     return hint === 'unit' || /(?:\/\s*(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai)\b)|\b(?:don gia|moi\s+(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai))\b/.test(value);
   }
 
+  function hasMultipleQuantity(text, quantityText) {
+    const value = fold(text), explicit = clean(quantityText);
+    if (/^[1-9]\d*$/.test(explicit) && Number(explicit) > 1) return true;
+    // Count words and x2 are quantities; shade 029, 30ml and SKU strings are not.
+    const patterns = [
+      /(?:^|[\s,;:(])([1-9]\d*)\s*(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai)\b/g,
+      /(?:^|[\s,;:(])(?:x|×)\s*([1-9]\d*)(?=$|[\s,;:)])/g,
+      /(?:^|[\s,;:(])([1-9]\d*)\s*(?:x|×)(?=\s|$)/g,
+      /^\s*([1-9]\d*)\s+(?:son|kem|tui|serum|phan|nuoc hoa)\b/g
+    ];
+    return patterns.some(pattern => [...value.matchAll(pattern)].some(match => Number(match[1]) > 1));
+  }
+
+  function hasExplicitTotal(text, hint) {
+    if (hint === 'total') return true;
+    return findMoney(text, false).some(token =>
+      /\b(?:tong(?: tien)?|thanh tien|ca don|tron don|ca\s+[1-9]\d*(?:\s+(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai))?)\s*[:=]?\s*(?:la\s*)?$/.test(fold(text.slice(0, token.index))) ||
+      /^\s*(?:cho\s+)?ca\s+(?:don|[1-9]\d*(?:\s+(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai))?)(?=$|[\s,;.!])/.test(fold(text.slice(token.index + token.length))));
+  }
+
   function removeMoney(text) {
     let result = text;
     const matches = findMoney(text, false);
@@ -215,7 +235,7 @@
         const field = headers[index] && headers[index].field;
         if (!cell) return;
         if (field === 'pay' || field === 'del') fields.statuses += ' ' + cell;
-        else if (field === 'quantity') appendNote(fields, 'Số lượng: ' + cell);
+        else if (field === 'quantity') { fields.quantityText = cell; appendNote(fields, 'Số lượng: ' + cell); }
         else if (field === 'note') appendNote(fields, cell);
         else if (field) fields[field] = cell;
         else {
@@ -272,7 +292,7 @@
         if (fields.item) fields.issues.push(issue('unparsed_text', 'Có nhiều dòng sản phẩm trong cùng đoạn. Hãy kiểm tra.'));
         fields.item += (fields.item ? '; ' : '') + clean(line.slice(line.search(/[:：]/) + 1)); continue;
       }
-      if (/^(?:sl|so luong)\s*[:：]/.test(normalized)) { appendNote(fields, line); continue; }
+      if (/^(?:sl|so luong)\s*[:：]/.test(normalized)) { fields.quantityText = clean(line.slice(line.search(/[:：]/) + 1)); appendNote(fields, line); continue; }
       if (/^(?:gia|don gia|tong(?: tien)?|thanh tien)\s*[:：]/.test(normalized)) {
         fields.price += (fields.price ? ' ' : '') + line;
         continue;
@@ -318,7 +338,15 @@
     // Sentence-ending punctuation is not part of a price or delivery instruction.
     const natural = naturalOrder(annotations.text.replace(/[.!?。！？]+\s*$/u, '').trim());
     if (!natural || /\s+(?:mua|lấy|lay|đặt|dat|chốt|chot|order)\s+/iu.test(natural.item)) return null;
-    const parts = natural.item.split(/,\s*|\s*;\s*/).map(clean);
+    const parts = []; let partStart = 0;
+    for (let i = 0; i < natural.item.length; i++) {
+      const c = natural.item[i];
+      // A decimal comma in 1,5tr belongs to the money token, not a new clause.
+      if (c === ';' || (c === ',' && !(/\d/.test(natural.item[i - 1] || '') && /\d/.test(natural.item[i + 1] || '')))) {
+        parts.push(clean(natural.item.slice(partStart, i))); partStart = i + 1;
+      }
+    }
+    parts.push(clean(natural.item.slice(partStart)));
     if (parts.length < 2 || parts.some(p => !p)) return null;
     const first = parts.shift();
     const same = first.match(/^(.+?)\s+(\d{2,4})\s+và\s+(\d{2,4})\s+mỗi\s+(?:cây|thỏi|chai|lọ|hộp|cái|chiếc|sản phẩm)\s+(.+)$/iu);
@@ -326,14 +354,15 @@
       const tokens = findMoney(value, false);
       if (tokens.length !== 1 || clean(value.slice(tokens[0].index + tokens[0].length))) return null;
       const item = clean(value.slice(0, tokens[0].index)).replace(/\s+(?:giá|tổng|thành tiền)$/iu, '');
-      if (!item || /^(?:khách|chị|anh|bé|cô|em)\s+/iu.test(item) || /\b\d+\s*(?:x|cây|chai|hộp|sp)\b/iu.test(item) || isUnitPrice(value)) return null;
+      if (!item || /^(?:khách|chị|anh|bé|cô|em)\s+/iu.test(item) ||
+          (hasMultipleQuantity(value) && !hasExplicitTotal(value)) || isUnitPrice(value)) return null;
       const amount = explicitMoney(tokens[0].raw);
       return amount === null ? null : { item, amount };
     };
     let rows;
     if (same) {
       const amount = explicitMoney(same[4]);
-      if (amount === null || same[2] === same[3]) return null;
+      if (amount === null || same[2] === same[3] || hasMultipleQuantity(same[1])) return null;
       rows = [{item: clean(same[1]) + ' ' + same[2], amount}, {item: clean(same[1]) + ' ' + same[3], amount}];
     } else {
       const row = amountAndItem(first);
@@ -392,8 +421,13 @@
     }
     const candidate = allMoney.length ? allMoney[0].amount : null;
     const missingUnit = allMoney.length === 1 && allMoney[0].bare;
-    const basis = allMoney.length === 1 && !missingUnit ?
+    let basis = allMoney.length === 1 && !missingUnit ?
       (isUnitPrice(trailing.item + ' ' + price.text, fields.priceHint) ? 'unit' : 'total') : 'missing';
+    const priceText = trailing.item + ' ' + price.text;
+    if (basis === 'total' && hasMultipleQuantity(priceText, fields.quantityText) && !hasExplicitTotal(priceText, fields.priceHint)) {
+      basis = 'missing';
+      fields.issues.push(issue('ambiguous_price_scope', 'Có nhiều sản phẩm nhưng chưa rõ giá mỗi sản phẩm hay thành tiền cả đơn. Hãy kiểm tra trước khi thêm.'));
+    }
     const originalNote = extractParenthetical(fields.note).text;
     const noteParts = annotations.notes.concat(originalNote && !/^(?:ghi chú|note)\s*[:：]\s*$/iu.test(originalNote) ? [originalNote] : []);
     const draft = {

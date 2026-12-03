@@ -340,22 +340,7 @@
       sourceInput.value = text; updateCount(); sourceInput.focus();
     } catch { sourceInput.focus(); message('Chạm giữ trong ô nhập và chọn Dán, hoặc dùng Ctrl/Cmd + V.'); }
   });
-  function verifyAICalculation(draft) {
-    // AI may separate a complex paragraph into individual orders. Recalculate
-    // only if that exact excerpt independently matches the strict local grammar.
-    if (!draft.aiAssisted || draft.amountVnd !== null) return draft;
-    try {
-      const rows = parser.parse(draft.sourceText).drafts;
-      const local = rows.length === 1 && rows[0];
-      if (!local || !local.issues.some(i => i.code === 'calculated_total') ||
-          aliasKey(local.name) !== aliasKey(draft.name) || !Number.isSafeInteger(local.amountVnd)) return draft;
-      return {...draft, item:local.item, amountVnd:local.amountVnd, candidateAmountVnd:local.amountVnd,
-        priceBasis:'total', note:[local.note, draft.note].filter(Boolean).join('\n'),
-        issues:[...draft.issues, ...local.issues]};
-    } catch { return draft; }
-  }
   function prepareDraft(draft) {
-    draft = verifyAICalculation(draft);
     const next = applyAlias({ ...draft, id: crypto.randomUUID(), importId: crypto.randomUUID(), commissionVnd: 0, saved: false, reviewed: false, issues: [...(draft.issues || [])] });
     const currentOrders = typeof orders !== 'undefined' && (isDemo() || canSave()) ? orders : [];
     if (currentOrders.some(order => normalizeText(order.name) === normalizeText(next.name) && normalizeText(order.item) === normalizeText(next.item) && Math.round(order.price * 1000) === next.amountVnd)) {

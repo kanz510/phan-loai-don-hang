@@ -7,13 +7,17 @@
   'use strict';
   const payments = ['Chưa rõ', 'CK', 'COD', 'Tiền mặt', 'Chưa thanh toán'];
   const deliveries = ['Chưa rõ', 'Đã giao', 'Chưa giao', 'Đã hủy'];
-  const relevantIssues = new Set(['missing_name', 'missing_item', 'missing_price', 'unparsed_text', 'extra_columns']);
+  const relevantIssues = new Set(['missing_name', 'missing_item', 'missing_price', 'unparsed_text', 'extra_columns', 'multiple_money', 'ambiguous_money_unit', 'ambiguous_price_scope']);
+  const serverIssues = new Set([...relevantIssues, 'calculated_total', 'unmatched_parentheses', 'ambiguous_calculation', 'inconsistent_total', 'unaccounted_money']);
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
   const validAmount = value => Number.isSafeInteger(value) && value >= 0 && value <= 9000000000000;
 
   function aiCandidates(drafts) {
-    const candidates = drafts.filter(draft => !draft.saved && draft.priceBasis !== 'unit' &&
-      (draft.issues || []).some(issue => relevantIssues.has(issue.code)));
+    // Unit prices and several money amounts need semantic extraction too. The
+    // server verifies the evidence and calculates totals; the client never
+    // treats a candidate unit price as the amount of the whole order.
+    const candidates = drafts.filter(draft => !draft.saved &&
+      (draft.priceBasis === 'unit' || (draft.issues || []).some(issue => relevantIssues.has(issue.code))));
     return { segments: candidates.slice(0, 20).map(draft => ({ id: draft.id, sourceText: draft.sourceText })), skipped: Math.max(0, candidates.length - 20) };
   }
 
@@ -24,20 +28,36 @@
     }
     if (typeof draft.sourceText !== 'string' || !draft.sourceText.trim() || !sourceText.includes(draft.sourceText)) throw new Error('Kết quả AI không khớp nội dung gốc.');
     if (draft.amountVnd !== null && !validAmount(draft.amountVnd)) throw new Error('Số tiền từ AI không hợp lệ.');
+    if (draft.candidateAmountVnd !== undefined && draft.candidateAmountVnd !== null && !validAmount(draft.candidateAmountVnd)) throw new Error('Số tiền tham khảo từ AI không hợp lệ.');
     if (!payments.includes(draft.pay) || !deliveries.includes(draft.del)) throw new Error('Trạng thái từ AI không hợp lệ.');
     if (draft.amountVnd === null ? !['missing', 'unit'].includes(draft.priceBasis) : draft.priceBasis !== 'total') throw new Error('AI chưa xác định được thành tiền.');
+    const incomingIssues = draft.issues === undefined ? [] : draft.issues;
+    if (!Array.isArray(incomingIssues) || incomingIssues.length > 32 || incomingIssues.some(issue =>
+      !issue || typeof issue.code !== 'string' || typeof issue.message !== 'string' || issue.message.length > 1000)) throw new Error('Cảnh báo từ AI không hợp lệ.');
+    const issues = [{ code: 'ai_review', message: 'Em Kem đã hỗ trợ tách đoạn này. Hãy đối chiếu nội dung gốc trước khi thêm.' }];
+    for (const issue of incomingIssues) {
+      if (serverIssues.has(issue.code) && !issues.some(existing => existing.code === issue.code)) issues.push({ code: issue.code, message: issue.message });
+    }
     return {
       name: draft.name.trim(), item: draft.item.trim().replace(/^(?:[-–—•●]+[ \t]+)+/, ''),
-      amountVnd: draft.amountVnd, candidateAmountVnd: draft.amountVnd,
+      amountVnd: draft.amountVnd, candidateAmountVnd: draft.candidateAmountVnd ?? draft.amountVnd,
       priceBasis: draft.priceBasis,
       pay: draft.pay, del: draft.del, note: draft.note.trim(), sourceText: draft.sourceText,
-      issues: [{ code: 'ai_review', message: 'Em Kem đã hỗ trợ tách đoạn này. Hãy đối chiếu nội dung gốc trước khi thêm.' }],
+      issues,
       aiAssisted: true
     };
   }
 
   function mergeAI(drafts, requested, payload) {
+    if (!Array.isArray(requested) || requested.length > 20) throw new Error('Danh sách cần quét không hợp lệ.');
     if (!payload || !Array.isArray(payload.segments) || payload.segments.length !== requested.length) throw new Error('AI chưa trả đủ kết quả để đối chiếu.');
+    const current = new Map(drafts.map(draft => [draft.id, draft]));
+    const requestedIds = new Set();
+    for (const segment of requested) {
+      const draft = segment && current.get(segment.id);
+      if (!draft || draft.saved || requestedIds.has(segment.id) || typeof segment.sourceText !== 'string' || segment.sourceText !== draft.sourceText) throw new Error('Danh sách đơn đã thay đổi. Hãy quét lại nội dung hiện tại.');
+      requestedIds.add(segment.id);
+    }
     const sources = new Map(requested.map(segment => [segment.id, segment.sourceText]));
     const replacements = new Map();
     const seen = new Set();
