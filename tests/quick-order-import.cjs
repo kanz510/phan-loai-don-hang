@@ -1,0 +1,191 @@
+/* DOM tests use mocked Auth/PostgREST/AI only; no network or production writes. */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { randomUUID } = require('node:crypto');
+const { parseHTML } = require('linkedom');
+const parser = require('../quick-order-parser.js');
+const flow = require('../quick-order-flow.js');
+const source = fs.readFileSync(path.join(__dirname, '../quick-order-import.js'), 'utf8');
+const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); await new Promise(resolve => setImmediate(resolve)); };
+
+function boot({ storage = new Map(), fetchAI, importRows, demo = false } = {}) {
+  const { window, document } = parseHTML('<!doctype html><html><body><section id="editor"><h3 id="formTitle">Thêm đơn mới</h3><span id="formMode">Đơn mới</span><p id="dialogNotice"></p><form id="orderForm"></form></section></body></html>');
+  // Linkedom has no visual layout and its select.value setter is browser-only.
+  window.HTMLElement.prototype.scrollIntoView = function () {};
+  window.HTMLElement.prototype.focus = function () {};
+  Object.defineProperty(window.HTMLSelectElement.prototype, 'value', {
+    configurable: true,
+    get() { return this.querySelector('option[selected]')?.value || this.firstElementChild?.value || ''; },
+    set(value) { for (const option of this.querySelectorAll('option')) { if (option.value === value) option.setAttribute('selected', ''); else option.removeAttribute('selected'); } }
+  });
+  const calls = { ai: [], saves: [] };
+  const ctx = {
+    window, document, location: { search: '' }, navigator: {}, crypto: { randomUUID },
+    Option: function (text, value) { const option = document.createElement('option'); option.textContent = text; option.value = value; return option; },
+    URLSearchParams, Intl, Date, AbortController, DOMException, setTimeout, clearTimeout,
+    confirm: () => true, authorized: true, dataLoaded: true, activeUser: { id: 'account-one' }, authEpoch: 1,
+    busy: false, orders: [], SUPABASE_URL: 'https://example.test', SUPABASE_ANON_KEY: 'public',
+    sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
+    refreshOrders: async () => {},
+    fetch: async (url, options) => { calls.ai.push({ url, body: JSON.parse(options.body), signal: options.signal }); return fetchAI ? fetchAI(calls.ai.at(-1)) : { ok: false, status: 503, json: async () => ({ error: 'AI tạm gián đoạn' }) }; }
+  };
+  ctx.cloud = {
+    client: { auth: { getSession: async () => ({ data: { session: { user: { id: ctx.activeUser.id }, access_token: 'session-token' } } }) } },
+    importOrders: async rows => { calls.saves.push(JSON.parse(JSON.stringify(rows))); return importRows ? importRows(rows, calls.saves.length) : rows.map((row, index) => ({ ...row, id: index + 1 })); }
+  };
+  ctx.setBusy = value => { ctx.busy = value; };
+  window.QuickOrderParser = parser; window.QuickOrderFlow = flow;
+  if (demo) { ctx.cloud.isDemo = true; window.QuickOrderDemo = { isDemo: true, importOrders: async rows => { calls.saves.push(rows); return rows; } }; }
+  vm.createContext(ctx); vm.runInContext(source, ctx, { filename: 'quick-order-import.js' });
+  const byId = id => document.getElementById(id);
+  const click = id => byId(id).dispatchEvent(new window.Event('click', { bubbles: true }));
+  const input = (id, value) => { byId(id).value = value; byId(id).dispatchEvent(new window.Event('input', { bubbles: true })); };
+  const paste = text => { click('quickOrderOpen'); input('quickOrderText', text); click('quickOrderScan'); };
+  return { window, document, ctx, calls, byId, click, input, paste, storage };
+}
+
+function aiResponse(request) {
+  return { ok: true, json: async () => ({ segments: request.body.segments.map(segment => ({ id: segment.id, remainingText: '', drafts: [{
+    sourceText: segment.sourceText, name: 'Hoa', item: 'kem', amountVnd: 225000, candidateAmountVnd: 225000,
+    priceBasis: 'total', pay: 'Chưa rõ', del: 'Chưa rõ', note: '', issues: [{ code: 'ai_review', message: 'Review' }]
+  }] })) }) };
+}
+
+test('approved sample stays local, removes product markers/parentheses and saves all five real rows once', async () => {
+  const app = boot();
+  app.click('quickOrderOpen'); app.click('quickOrderSample'); app.click('quickOrderScan'); await flush();
+  assert.equal(app.calls.ai.length, 0);
+  assert.equal(app.document.querySelectorAll('.qo-card').length, 5);
+  assert.equal(app.byId('quickOrderSave').disabled, false);
+  assert.match(app.byId('quickOrderTotal').textContent, /2\.045\.000/);
+  assert.equal(app.document.querySelectorAll('[data-qo-field="quantity"]').length, 0);
+  app.click('quickOrderSave'); app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.saves.length, 1);
+  assert.equal(app.calls.saves[0].length, 5);
+  assert.equal(app.calls.saves[0][0].item, 'Kem dưỡng EM 30ml');
+  assert.equal(app.calls.saves[0][1].name, 'Trúc');
+  assert.equal(app.calls.saves[0][1].note, 'Thread naautuu_nt\nSHIP COD - ĐÃ ĐẶT HÀNG');
+  assert.equal(app.calls.saves[0].reduce((sum, row) => sum + row.price, 0), 2045);
+  assert.equal(app.window.quickOrderState.hasPending(), false);
+  assert.equal(app.storage.size, 0);
+});
+
+test('automatic AI receives only the failed paragraph and needs review before that draft is selectable', async () => {
+  const app = boot({ fetchAI: aiResponse });
+  app.paste('Lan\tSon Dior 340k\nHoa lấy kem 225k nha'); await flush();
+  assert.equal(app.calls.ai.length, 1);
+  assert.equal(app.calls.ai[0].body.action, 'parse_orders');
+  assert.deepEqual(app.calls.ai[0].body.segments.map(segment => segment.sourceText), ['Hoa lấy kem 225k nha']);
+  assert.equal(app.document.querySelectorAll('.qo-card').length, 2);
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1 đơn');
+  const review = app.document.querySelectorAll('[data-qo-review]')[1];
+  review.checked = true; review.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 2 đơn');
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.saves[0][1].name, 'Hoa');
+  assert.equal(app.calls.saves[0][1].price, 225);
+});
+
+test('AI failure preserves correct local results and leaves unresolved fields editable', async () => {
+  const app = boot(); app.paste('Lan\tSon Dior 340k\nHoa lấy kem 225k nha'); await flush();
+  assert.equal(app.calls.ai.length, 1);
+  assert.equal(app.document.querySelectorAll('.qo-card').length, 2);
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1 đơn');
+  assert.match(app.byId('quickOrderMessage').textContent, /vẫn được giữ/);
+  const field = app.document.querySelectorAll('[data-qo-field="name"]')[1];
+  assert.equal(field.closest('fieldset').disabled, false);
+  app.input(field.id, 'Hoa');
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 2 đơn');
+});
+
+test('session change aborts a scan and a late AI response cannot restore another account drafts', async () => {
+  let resolveAI;
+  const app = boot({ fetchAI: request => new Promise(resolve => { resolveAI = () => resolve(aiResponse(request)); }) });
+  app.paste('Hoa lấy kem 225k nha'); await flush();
+  assert.equal(app.window.quickOrderState.isBusy(), true);
+  assert.equal(app.byId('quickOrderText').disabled, true);
+  app.click('quickOrderScan'); await flush(); assert.equal(app.calls.ai.length, 1);
+  app.window.quickOrderState.resetForSession(); app.ctx.authEpoch++; app.ctx.activeUser = { id: 'account-two' };
+  assert.equal(app.calls.ai[0].signal.aborted, true);
+  resolveAI(); await flush();
+  assert.equal(app.document.querySelectorAll('.qo-card').length, 0);
+  assert.equal(app.byId('quickOrderText').value, '');
+  assert.equal(app.window.quickOrderState.isBusy(), false);
+});
+
+test('unknown save result freezes the exact payload and later definite retry rejection cannot unlock it', async () => {
+  const app = boot({ importRows: async (rows, attempt) => {
+    if (attempt === 1) throw new Error('network connection lost');
+    if (attempt === 2) throw Object.assign(new Error('auth expired'), { safeToEdit: true });
+    return rows.map((row, index) => ({ importId: row.importId, id: index + 1 }));
+  } });
+  app.paste('Lan\tSon Dior 340k'); await flush(); app.click('quickOrderSave'); await flush();
+  assert.equal(app.window.quickOrderState.isBusy(), true);
+  assert.equal(app.byId('quickOrderText').disabled, true);
+  assert.equal(app.byId('quickOrderScan').disabled, true);
+  assert.equal(app.byId('quickOrderSave').disabled, false);
+  assert.equal(app.storage.size, 1);
+  assert.equal(app.byId('quickOrderSaveHint').querySelector('a').target, '_blank');
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.window.quickOrderState.isBusy(), true);
+  app.click('quickOrderSave'); await flush();
+  assert.deepEqual(app.calls.saves[0], app.calls.saves[1]);
+  assert.deepEqual(app.calls.saves[0], app.calls.saves[2]);
+  assert.equal(app.window.quickOrderState.hasPending(), false);
+  assert.equal(app.storage.size, 0);
+});
+
+test('pending save survives reload, restores only the same account and reconciles the same import IDs', async () => {
+  const storage = new Map();
+  const first = boot({ storage, importRows: async () => { throw new Error('lost response'); } });
+  first.paste('Lan\tSon Dior 340k'); await flush(); first.click('quickOrderSave'); await flush();
+  const second = boot({ storage });
+  assert.equal(second.byId('quickOrderPanel').hidden, false);
+  assert.equal(second.window.quickOrderState.isBusy(), true);
+  assert.equal(second.byId('quickOrderSave').disabled, false);
+  second.click('quickOrderSave'); await flush();
+  assert.deepEqual(second.calls.saves[0], first.calls.saves[0]);
+  assert.equal(second.storage.size, 0);
+});
+
+test('a first definite save rejection unlocks edits; a malformed success never reports saved', async () => {
+  const definite = boot({ importRows: async () => { throw Object.assign(new Error('migration required'), { safeToEdit: true }); } });
+  definite.paste('Lan\tSon Dior 340k'); await flush(); definite.click('quickOrderSave'); await flush();
+  assert.equal(definite.window.quickOrderState.isBusy(), false);
+  assert.equal(definite.byId('quickOrderText').disabled, false);
+  assert.equal(definite.storage.size, 0);
+  const malformed = boot({ importRows: async () => [] });
+  malformed.paste('Lan\tSon Dior 340k'); await flush(); malformed.click('quickOrderSave'); await flush();
+  assert.equal(malformed.byId('quickOrderSuccess').hidden, true);
+  assert.equal(malformed.window.quickOrderState.isBusy(), true);
+});
+
+test('changed source requires a rescan, and a stale save result never changes a new session', async () => {
+  let resolveSave;
+  const app = boot({ importRows: rows => new Promise(resolve => { resolveSave = () => resolve(rows.map((row, index) => ({ ...row, id: index + 1 }))); }) });
+  app.paste('Lan\tSon Dior 340k'); await flush();
+  app.input('quickOrderText', 'Lan\tSon Dior 550k');
+  assert.equal(app.byId('quickOrderSave').disabled, true);
+  app.click('quickOrderSave'); assert.equal(app.calls.saves.length, 0);
+  app.click('quickOrderScan'); await flush(); app.click('quickOrderSave'); await flush();
+  app.window.quickOrderState.resetForSession(); app.ctx.authEpoch++; app.ctx.activeUser = { id: 'account-two' }; app.ctx.busy = false;
+  resolveSave(); await flush();
+  assert.equal(app.document.querySelectorAll('.qo-card').length, 0);
+  assert.equal(app.byId('quickOrderSuccess').hidden, true);
+  assert.equal(app.window.quickOrderState.hasPending(), false);
+  assert.equal(app.storage.size, 1); // Original account may safely reconcile its receipt later.
+});
+
+test('demo UI stays entirely local and never calls the production save adapter or AI', async () => {
+  const app = boot({ demo: true });
+  app.paste('Lan\tSon Dior 340k\nHoa lấy kem 225k nha'); await flush();
+  assert.equal(app.calls.ai.length, 0);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.saves.length, 1);
+  assert.equal(app.calls.saves[0][0].id, app.calls.saves[0][0].importId);
+  assert.equal(app.storage.size, 0);
+  assert.match(app.byId('quickOrderSuccess').textContent, /bản demo/);
+});

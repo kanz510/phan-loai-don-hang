@@ -4,15 +4,16 @@
  if(!sheet||!form||typeof sheet.showModal!=='function')return;
  let opener=null;
  function closeSheet(){
-  if(busy)return;
-  if(editorDirty&&!confirm('Thông tin chưa được lưu. Bạn muốn đóng bảng thêm đơn?'))return;
-  editorDirty=false;sheet.close();
+  if(busy||window.quickOrderState?.isBusy())return;
+  if((editorDirty||window.quickOrderState?.hasPending())&&!confirm('Thông tin chưa được lưu. Bạn muốn đóng bảng thêm đơn?'))return;
+  editorDirty=false;window.quickOrderState?.reset();sheet.close();
  }
  for(const link of document.querySelectorAll('a[href="order.html"]')){
   link.addEventListener('click',event=>{
    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
    if(!authorized||!dataLoaded)return;
-   event.preventDefault();opener=link;
+   // A restored uncertain import must remain reachable so its receipt can be retried.
+   event.preventDefault();if(busy||window.quickOrderState?.isWorking?.()||sheet.open)return;opener=link;
    form.reset();editId=null;editVersion=null;editorDirty=false;editorReady=true;
    $('dialogNotice').hidden=true;$('saveButton').disabled=false;
    sheet.showModal();document.body.classList.add('order-sheet-open');
@@ -28,7 +29,7 @@
  });
  sheet.addEventListener('close',()=>{document.body.classList.remove('order-sheet-open');opener?.focus();});
  window.orderSheetSaved=()=>{
-  form.reset();sheet.close();notify('Đã thêm đơn hàng.');
+  form.reset();if(!window.quickOrderState?.hasPending())sheet.close();notify('Đã thêm đơn hàng.');
   refreshOrders();
  };
 })();

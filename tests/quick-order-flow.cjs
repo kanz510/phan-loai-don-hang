@@ -1,0 +1,96 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const parser = require('../quick-order-parser.js');
+const flow = require('../quick-order-flow.js');
+
+const local = text => parser.parse(text).drafts.map(draft => ({ ...draft, id: randomUUID(), importId: randomUUID(), commissionVnd: 0 }));
+const sample = `Bảo Ngọc\t- Kem dưỡng EM 30ml 225K ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Trúc ( Thread naautuu_nt )\t- Son Dior 029 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Phuong Thao IG\t- Son Dior 029 fullbox + túi 590k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Đoàn Lâm Anh ( Thread lamanhdoan )\t- Son dior 024 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Diệu Linh ( Fb Lingg Dieu )\t- Son Dior 009 fullbox 550k ( SHIP COD - ĐÃ ĐẶT HÀNG )`;
+const resultFor = (draft, patch = {}) => ({ segments: [{ id: draft.id, remainingText: '', drafts: [{
+  name: 'Hoa', item: 'kem', note: '', pay: 'Chưa rõ', del: 'Chưa rõ', amountVnd: 225000,
+  priceBasis: 'total', sourceText: draft.sourceText, ...patch
+}] }] });
+
+test('the five approved examples need no AI; known unit prices and duplicate-only issues stay for review', () => {
+  const drafts = local(sample);
+  assert.equal(flow.aiCandidates(drafts).segments.length, 0);
+  assert.equal(drafts.reduce((sum, draft) => sum + draft.amountVnd, 0), 2045000);
+  assert.equal(flow.aiCandidates(local('An\tSon 340k/cây')).segments.length, 0);
+  assert.equal(flow.aiCandidates(local('An\tSon 340k\nAn\tSon 340k')).segments.length, 0);
+});
+
+test('only failed source segments are sent, with a bounded request rather than repeated AI calls', () => {
+  const drafts = local('Lan\tSon Dior 340k\nHoa lấy kem 225k nha');
+  const plan = flow.aiCandidates(drafts);
+  assert.deepEqual(plan.segments, [{ id: drafts[1].id, sourceText: 'Hoa lấy kem 225k nha' }]);
+  const many = Array.from({ length: 25 }, (_, index) => ({ ...drafts[1], id: 'row-' + index }));
+  assert.equal(flow.aiCandidates(many).segments.length, 20);
+  assert.equal(flow.aiCandidates(many).skipped, 5);
+});
+
+test('AI replaces only failed segments and requires human review; missing price remains missing', () => {
+  const drafts = local('Lan\tSon Dior 340k\nHoa lấy kem 225k nha');
+  const requested = flow.aiCandidates(drafts).segments;
+  const merged = flow.mergeAI(drafts, requested, resultFor(drafts[1]));
+  assert.equal(merged.drafts[0], drafts[0]);
+  assert.equal(merged.drafts[1].amountVnd, 225000);
+  assert.deepEqual(parser.validateDraft(merged.drafts[1]).map(issue => issue.code), ['ai_review']);
+  assert.deepEqual(parser.validateDraft({ ...merged.drafts[1], reviewed: true }), []);
+  const missing = flow.mergeAI(drafts, requested, resultFor(drafts[1], { amountVnd: null, priceBasis: 'missing' }));
+  assert.ok(parser.validateDraft({ ...missing.drafts[1], reviewed: true }).some(issue => issue.code === 'missing_price'));
+  const unit = flow.mergeAI(drafts, requested, resultFor(drafts[1], { amountVnd: null, priceBasis: 'unit', item: '-Brand' }));
+  assert.equal(unit.drafts[1].priceBasis, 'unit');
+  assert.equal(unit.drafts[1].item, '-Brand');
+  assert.ok(parser.validateDraft({ ...unit.drafts[1], reviewed: true }).some(issue => issue.code === 'missing_price'));
+});
+
+test('unsupported, partial and silently omitted text retain the original local draft', () => {
+  const drafts = local('Hoa lấy kem 225k nha');
+  const requested = flow.aiCandidates(drafts).segments;
+  const partial = resultFor(drafts[0]); partial.segments[0].remainingText = 'chưa tách được';
+  assert.equal(flow.mergeAI(drafts, requested, partial).drafts[0], drafts[0]);
+  const omitted = resultFor(drafts[0], { sourceText: 'Hoa lấy kem 225k' });
+  assert.equal(flow.mergeAI(drafts, requested, omitted).drafts[0], drafts[0]);
+  const empty = { segments: [{ id: drafts[0].id, drafts: [], remainingText: drafts[0].sourceText }] };
+  assert.equal(flow.mergeAI(drafts, requested, empty).drafts[0], drafts[0]);
+});
+
+test('unknown IDs, duplicate spans, invented source and invalid amounts cannot replace drafts', () => {
+  const drafts = local('Hoa lấy kem 225k nha'), requested = flow.aiCandidates(drafts).segments;
+  const foreign = resultFor(drafts[0]); foreign.segments[0].id = 'another';
+  assert.throws(() => flow.mergeAI(drafts, requested, foreign));
+  const overlap = resultFor(drafts[0]); overlap.segments[0].drafts.push(overlap.segments[0].drafts[0]);
+  assert.throws(() => flow.mergeAI(drafts, requested, overlap));
+  assert.throws(() => flow.mergeAI(drafts, requested, resultFor(drafts[0], { sourceText: 'Lan mua đồ' })));
+  for (const amountVnd of [-1, 0.5, 9000000000001, '225000']) assert.throws(() => flow.mergeAI(drafts, requested, resultFor(drafts[0], { amountVnd })));
+});
+
+test('save payload is immutable, complete receipts are required, and uncertain retries stay frozen', () => {
+  const drafts = local(sample), rows = flow.snapshotRows(drafts);
+  drafts[0].name = 'Changed after snapshot';
+  assert.equal(rows[0].name, 'Bảo Ngọc');
+  assert.equal(Object.isFrozen(rows[0]), true);
+  const saved = rows.map((row, index) => ({ importId: row.importId, id: index + 1 }));
+  assert.equal(flow.receiptMatches(rows, saved), true);
+  assert.equal(flow.receiptMatches(rows, saved.slice(1)), false);
+  assert.equal(flow.receiptMatches(rows, saved.map(() => saved[0])), false);
+  assert.equal(flow.keepSnapshot({ safeToEdit: true }, false), false);
+  assert.equal(flow.keepSnapshot(new Error('network'), false), true);
+  assert.equal(flow.keepSnapshot({ safeToEdit: true }, true), true);
+});
+
+test('pending recovery is account scoped and rejects changed payloads or reused import IDs', () => {
+  const drafts = local(sample), rows = flow.snapshotRows(drafts);
+  const recovery = { version: 1, userId: 'owner', source: sample, drafts, rows };
+  assert.equal(flow.validRecovery(recovery, 'owner'), true);
+  assert.equal(flow.validRecovery(recovery, 'other'), false);
+  assert.equal(flow.validRecovery({ ...recovery, rows: [{ ...rows[0], price: 1 }] }, 'owner'), false);
+  assert.equal(flow.validRecovery({ ...recovery, rows: [rows[0], rows[0]] }, 'owner'), false);
+  assert.equal(flow.validRecovery({ ...recovery, drafts: [{ ...drafts[0], note: null }] }, 'owner'), false);
+  const invalidUnselected = { ...drafts[1], name: 'x'.repeat(201), amountVnd: null, commissionVnd: null };
+  assert.equal(flow.validRecovery({ ...recovery, drafts: [drafts[0], invalidUnselected], rows: [rows[0]] }, 'owner'), true);
+});

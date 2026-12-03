@@ -1,0 +1,113 @@
+/* Pure coordination for local parsing, optional AI review and safe batch retries. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.QuickOrderFlow = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  const payments = ['Chưa rõ', 'CK', 'COD', 'Tiền mặt', 'Chưa thanh toán'];
+  const deliveries = ['Chưa rõ', 'Đã giao', 'Chưa giao', 'Đã hủy'];
+  const relevantIssues = new Set(['missing_name', 'missing_item', 'missing_price', 'unparsed_text', 'extra_columns']);
+  const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  const validAmount = value => Number.isSafeInteger(value) && value >= 0 && value <= 9000000000000;
+
+  function aiCandidates(drafts) {
+    const candidates = drafts.filter(draft => !draft.saved && draft.priceBasis !== 'unit' &&
+      (draft.issues || []).some(issue => relevantIssues.has(issue.code)));
+    return { segments: candidates.slice(0, 20).map(draft => ({ id: draft.id, sourceText: draft.sourceText })), skipped: Math.max(0, candidates.length - 20) };
+  }
+
+  function validateDraft(draft, sourceText) {
+    if (!draft || typeof draft !== 'object' || Array.isArray(draft)) throw new Error('Kết quả AI không hợp lệ.');
+    for (const [field, maximum] of [['name', 200], ['item', 1000], ['note', 2000]]) {
+      if (typeof draft[field] !== 'string' || draft[field].length > maximum) throw new Error('Kết quả AI vượt giới hạn thông tin.');
+    }
+    if (typeof draft.sourceText !== 'string' || !draft.sourceText.trim() || !sourceText.includes(draft.sourceText)) throw new Error('Kết quả AI không khớp nội dung gốc.');
+    if (draft.amountVnd !== null && !validAmount(draft.amountVnd)) throw new Error('Số tiền từ AI không hợp lệ.');
+    if (!payments.includes(draft.pay) || !deliveries.includes(draft.del)) throw new Error('Trạng thái từ AI không hợp lệ.');
+    if (draft.amountVnd === null ? !['missing', 'unit'].includes(draft.priceBasis) : draft.priceBasis !== 'total') throw new Error('AI chưa xác định được thành tiền.');
+    return {
+      name: draft.name.trim(), item: draft.item.trim().replace(/^(?:[-–—•●]+[ \t]+)+/, ''),
+      amountVnd: draft.amountVnd, candidateAmountVnd: draft.amountVnd,
+      priceBasis: draft.priceBasis,
+      pay: draft.pay, del: draft.del, note: draft.note.trim(), sourceText: draft.sourceText,
+      issues: [{ code: 'ai_review', message: 'Em Kem đã hỗ trợ tách đoạn này. Hãy đối chiếu nội dung gốc trước khi thêm.' }],
+      aiAssisted: true
+    };
+  }
+
+  function mergeAI(drafts, requested, payload) {
+    if (!payload || !Array.isArray(payload.segments) || payload.segments.length !== requested.length) throw new Error('AI chưa trả đủ kết quả để đối chiếu.');
+    const sources = new Map(requested.map(segment => [segment.id, segment.sourceText]));
+    const replacements = new Map();
+    const seen = new Set();
+    for (const segment of payload.segments) {
+      if (!segment || !sources.has(segment.id) || seen.has(segment.id) || !Array.isArray(segment.drafts) || segment.drafts.length > 100 || typeof segment.remainingText !== 'string') throw new Error('Kết quả AI không khớp danh sách cần xử lý.');
+      seen.add(segment.id);
+      if (!segment.drafts.length || segment.remainingText.trim()) continue;
+      const sourceText = sources.get(segment.id);
+      const replacementsForSegment = segment.drafts.map(draft => validateDraft(draft, sourceText));
+      let position = 0, uncovered = '';
+      for (const draft of replacementsForSegment) {
+        const start = sourceText.indexOf(draft.sourceText, position);
+        if (start < 0) throw new Error('AI trả về các đơn bị trùng hoặc sai thứ tự.');
+        uncovered += sourceText.slice(position, start);
+        position = start + draft.sourceText.length;
+      }
+      uncovered += sourceText.slice(position);
+      // Do not silently discard a name, price or other line the model omitted.
+      if (uncovered.replace(/[\s,;|]+/g, '')) continue;
+      replacements.set(segment.id, replacementsForSegment);
+    }
+    const output = drafts.flatMap(draft => replacements.get(draft.id) || [draft]);
+    if (output.length > 100) throw new Error('Kết quả vượt 100 đơn. Hãy chia danh sách thành các phần nhỏ hơn.');
+    return { drafts: output, replaced: replacements.size, unresolved: requested.length - replacements.size };
+  }
+
+  function snapshotRows(drafts) {
+    return drafts.map(draft => Object.freeze({
+      importId: draft.importId, name: draft.name.trim(), item: draft.item.trim(),
+      price: draft.amountVnd / 1000, commission: draft.commissionVnd,
+      pay: draft.pay, del: draft.del, note: (draft.note || '').trim()
+    }));
+  }
+
+  function receiptMatches(rows, saved) {
+    if (!Array.isArray(saved) || saved.length !== rows.length) return false;
+    const ids = new Set(rows.map(row => row.importId));
+    const returned = new Set();
+    for (const row of saved) {
+      if (!row || !ids.has(row.importId) || returned.has(row.importId) || !/^[1-9]\d*$/.test(String(row.id))) return false;
+      returned.add(row.importId);
+    }
+    return returned.size === ids.size;
+  }
+
+  function validRecovery(value, userId) {
+    if (!value || value.version !== 1 || value.userId !== userId || typeof value.source !== 'string' || value.source.length > 20000 || !Array.isArray(value.drafts) || !value.drafts.length || value.drafts.length > 100 || !Array.isArray(value.rows) || !value.rows.length || value.rows.length > 100) return false;
+    const byId = new Map();
+    for (const draft of value.drafts) {
+      if (!draft || !uuid(draft.id) || !uuid(draft.importId) || byId.has(draft.importId) || typeof draft.sourceText !== 'string' || draft.sourceText.length > 20000) return false;
+      // Unselected drafts can still contain overlong fields or missing money.
+      // Preserve them for correction without invalidating the selected save receipt.
+      for (const field of ['name', 'item', 'note']) if (typeof draft[field] !== 'string' || draft[field].length > 20000) return false;
+      if (draft.amountVnd !== null && !Number.isFinite(draft.amountVnd)) return false;
+      if (draft.commissionVnd !== null && !Number.isFinite(draft.commissionVnd)) return false;
+      if (!payments.includes(draft.pay) || !deliveries.includes(draft.del) || !Array.isArray(draft.issues) || draft.issues.some(issue => !issue || typeof issue.code !== 'string' || typeof issue.message !== 'string' || issue.message.length > 1000)) return false;
+      byId.set(draft.importId, draft);
+    }
+    const seen = new Set();
+    for (const row of value.rows) {
+      const draft = byId.get(row?.importId);
+      if (!draft || draft.saved || seen.has(row.importId) || !validAmount(draft.amountVnd) || !validAmount(draft.commissionVnd) || !draft.name.trim() || draft.name.length > 200 || !draft.item.trim() || draft.item.length > 1000 || draft.note.length > 2000) return false;
+      seen.add(row.importId);
+      const expected = snapshotRows([draft])[0];
+      if (Object.keys(expected).some(key => row[key] !== expected[key])) return false;
+    }
+    return true;
+  }
+
+  // A definite rejection of a retry cannot disprove an earlier unknown commit.
+  function keepSnapshot(error, previouslyUncertain) { return !!previouslyUncertain || error?.safeToEdit !== true; }
+  return Object.freeze({ aiCandidates, mergeAI, snapshotRows, receiptMatches, validRecovery, keepSnapshot });
+});

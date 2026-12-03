@@ -22,7 +22,7 @@ async function refreshOrders({silent=false}={}){
 function stopSync(){clearInterval(pollTimer);pollTimer=null;if(channel){cloud.client.removeChannel(channel);channel=null;}}
 async function applySession(session){
  const user=session?.user||null;if(!user&&!activeUser&&authEpoch>0)return;if(user&&authorized&&activeUser?.id===user.id)return;
- const epoch=++authEpoch;window.accountToolsReset?.();stopSync();authorized=false;activeUser=user;orders=[];commissionAuditRows=[];commissionAuditReady=false;commissionAuditError='';dataLoaded=false;editorReady=false;editId=null;editVersion=null;if($('rows'))$('rows').replaceChildren();render();
+ const epoch=++authEpoch;window.accountToolsReset?.();window.quickOrderState?.resetForSession();stopSync();authorized=false;activeUser=user;orders=[];commissionAuditRows=[];commissionAuditReady=false;commissionAuditError='';dataLoaded=false;editorReady=false;editId=null;editVersion=null;setBusy(false);if($('rows'))$('rows').replaceChildren();render();
  if($('sharedApp'))$('sharedApp').hidden=true;if($('accessPanel'))$('accessPanel').hidden=false;
  if($('logoutButton'))$('logoutButton').hidden=!user;setText('accountEmail',user?.email||'');
  if(!user){if(page!=='account'){location.replace(loginRoute());return;}setText('authStatus',window.cloudStartupError||'Nhập tài khoản do chủ cửa hàng cấp.');$('authPanel').hidden=false;$('accountDetails').hidden=true;return;}
@@ -44,7 +44,7 @@ async function startCloud(){
 
 function initAuthBindings(){
 bind('loginForm','submit',async event=>{event.preventDefault();if(!cloud)return;$('loginButton').disabled=true;setText('authStatus','Đang đăng nhập…');try{const login=$('email').value.trim();if(!login)throw new Error('Vui lòng nhập tên đăng nhập.');const email=login.includes('@')?login:login+'@admin.com';const {error}=await cloud.client.auth.signInWithPassword({email,password:$('password').value});if(error)throw error;$('password').value='';}catch(error){setText('authStatus','Đăng nhập không thành công. '+errorText(error));}finally{$('loginButton').disabled=false;}});
-bind('logoutButton','click',async()=>{if(busy)return;const {error}=await cloud.client.auth.signOut({scope:'local'});if(error){notify(errorText(error));return;}editorDirty=false;applySession(null);});
+bind('logoutButton','click',async()=>{if(busy||window.quickOrderState?.isWorking?.())return;if(window.quickOrderState?.hasPending()&&!confirm('Có đơn chưa lưu. Bạn muốn đăng xuất?'))return;const {error}=await cloud.client.auth.signOut({scope:'local'});if(error){notify(errorText(error));return;}editorDirty=false;applySession(null);});
 bind('refreshButton','click',()=>refreshOrders());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!busy&&page!=='account')refreshOrders({silent:true});});
 

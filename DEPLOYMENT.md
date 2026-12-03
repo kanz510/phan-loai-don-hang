@@ -1,5 +1,11 @@
 # Kích hoạt đăng nhập và lưu đơn chung
 
+## Thêm Đơn Nhanh
+
+Tính năng nằm trong **Thêm đơn → Thêm Đơn Nhanh** trên trang chủ và `order.html`. Người dùng dán nhiều đơn, bấm **Quét danh sách**, kiểm tra bản nháp rồi thêm những đơn đã chọn. Bộ quét tại trình duyệt chạy trước; chỉ những đoạn chưa nhận diện được mới nhờ Em Kem qua API sẵn có.
+
+Trước khi xuất bản frontend, chạy [supabase-quick-order-import.sql](supabase-quick-order-import.sql) và triển khai phiên bản mới của Edge Function `order-chat`. Hàm dùng lại `XKIRO_API_KEY` / `GROQ_API_KEY` trong Secrets; không thêm khóa vào frontend. Giữ `verify_jwt=false` như cấu hình hiện tại vì hàm tự xác minh Auth và quyền thành viên. Xem [QUICK-ORDER-IMPORT.md](QUICK-ORDER-IMPORT.md) để biết cách lưu cả lô, chống nhập trùng và kiểm thử. Migration chỉ thêm RPC/biên nhận riêng, giữ nguyên các đơn và quyền truy cập hiện có.
+
 ## Nâng cấp hoa hồng (dự án đang hoạt động)
 
 Chạy [supabase-commission.sql](supabase-commission.sql) trong SQL Editor của đúng dự án Supabase. Tệp thêm `commission_amount` (đồng nguyên, mặc định 0), ràng buộc độc lập về số tiền và chỉ mở thêm quyền INSERT/UPDATE cột đó cho thành viên. Không thay chính sách RLS, ngày tạo, trạng thái, phiên bản hoặc các giá trị đơn hiện có. Có thể chạy lại mà không đặt lại hoa hồng đã nhập. Không cần chạy lại toàn bộ script phân quyền.
@@ -65,7 +71,7 @@ Merge PR vào `main` sau bước 1–3. Với GitHub Pages cấu hình deploy t�
 
 ## Dữ liệu cũ trong trình duyệt
 
-Khóa `phan-loai-don-hang-v2` không bị đọc, sửa hoặc xóa trong bản mới. Không tự đẩy dữ liệu cục bộ lên server để tránh trùng các đơn đã có. Nếu còn đơn chỉ lưu trên máy cũ, cần xuất/đối chiếu rồi nhập bổ sung; chưa có công cụ nhập hàng loạt trong giao diện.
+Khóa `phan-loai-don-hang-v2` không bị đọc, sửa hoặc xóa trong bản mới. Không tự đẩy dữ liệu cục bộ lên server để tránh trùng các đơn đã có. Nếu còn đơn chỉ lưu trên máy cũ, cần xuất/đối chiếu rồi nhập bổ sung; có thể dùng Thêm Đơn Nhanh để dán văn bản sau khi đối chiếu.
 
 ## Giới hạn kiểm thử
 

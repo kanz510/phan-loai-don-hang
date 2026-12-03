@@ -1,0 +1,227 @@
+/* Pure parser tests: no browser, API key, database or production writes. */
+const assert = require('node:assert/strict');
+const parser = require('../quick-order-parser.js');
+let checks = 0;
+function test(name, fn) {
+  fn();
+  checks++;
+  console.log('✓ ' + name);
+}
+const one = text => parser.parse(text).drafts[0];
+const codes = draft => parser.validateDraft(draft).map(issue => issue.code);
+
+test('the five supplied tab-separated orders have clean fields, complete notes, and the exact total', () => {
+  const source = `Bảo Ngọc\t- Kem dưỡng EM 30ml 225K ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Trúc ( Thread naautuu_nt )\t- Son Dior 029 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Phuong Thao IG\t- Son Dior 029 fullbox + túi 590k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Đoàn Lâm Anh ( Thread lamanhdoan )\t- Son dior 024 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Diệu Linh ( Fb Lingg Dieu )\t- Son Dior 009 fullbox 550k ( SHIP COD - ĐÃ ĐẶT HÀNG )`;
+  const { drafts, warnings } = parser.parse(source);
+  assert.equal(drafts.length, 5);
+  assert.deepEqual(drafts.map(draft => draft.name), ['Bảo Ngọc', 'Trúc', 'Phuong Thao IG', 'Đoàn Lâm Anh', 'Diệu Linh']);
+  assert.deepEqual(drafts.map(draft => draft.item), ['Kem dưỡng EM 30ml', 'Son Dior 029 unbox', 'Son Dior 029 fullbox + túi', 'Son dior 024 unbox', 'Son Dior 009 fullbox']);
+  assert.deepEqual(drafts.map(draft => draft.amountVnd), [225000, 340000, 590000, 340000, 550000]);
+  assert.equal(drafts.reduce((sum, draft) => sum + draft.amountVnd, 0), 2045000);
+  assert.deepEqual(drafts.map(draft => draft.note), [
+    'SHIP COD - ĐÃ ĐẶT HÀNG', 'Thread naautuu_nt\nSHIP COD - ĐÃ ĐẶT HÀNG',
+    'SHIP COD - ĐÃ ĐẶT HÀNG', 'Thread lamanhdoan\nSHIP COD - ĐÃ ĐẶT HÀNG',
+    'Fb Lingg Dieu\nSHIP COD - ĐÃ ĐẶT HÀNG'
+  ]);
+  drafts.forEach((draft, index) => {
+    assert.equal(draft.sourceText, source.split('\n')[index]);
+    assert.equal(draft.pay, 'COD');
+    assert.equal(draft.del, 'Chưa giao');
+    assert.equal(draft.issues.length, 0);
+    assert.equal(Object.hasOwn(draft, 'quantity'), false);
+  });
+  assert.deepEqual(warnings, []);
+});
+
+test('parenthetical annotations move to notes without counting their money as the order price', () => {
+  const draft = one('Lan ( FB lan )\t- Son A-B (quà sinh nhật) 100k (SHIP COD) (phí ship 30k)');
+  assert.equal(draft.name, 'Lan');
+  assert.equal(draft.item, 'Son A-B');
+  assert.equal(draft.amountVnd, 100000);
+  assert.equal(draft.note, 'FB lan\nquà sinh nhật\nSHIP COD\nphí ship 30k');
+  assert.equal(draft.pay, 'COD');
+  assert.equal(draft.issues.length, 0);
+  const noteOnlyPrice = one('Lan\nSon (phí ship 30k)');
+  assert.equal(noteOnlyPrice.amountVnd, null);
+  assert.equal(noteOnlyPrice.note, 'phí ship 30k');
+  assert.ok(codes(noteOnlyPrice).includes('missing_price'));
+  const existingNote = one('Lan\nSon 100k (tặng túi)\nGhi chú: giao buổi tối');
+  assert.equal(existingNote.note, 'tặng túi\nGhi chú: giao buổi tối');
+  const noteColumn = one('Tên khách\tSản phẩm\tGiá\tGhi chú\nLan (FB lan)\t- Son\t100k\tGiao tối (tặng túi)');
+  assert.equal(noteColumn.note, 'FB lan\ntặng túi\nGiao tối');
+  assert.equal(noteColumn.note.match(/tặng túi/g).length, 1);
+  const standalone = one('Lan\n(giao buổi tối)\nSon 100k');
+  assert.equal(standalone.name, 'Lan');
+  assert.equal(standalone.item, 'Son');
+  assert.equal(standalone.note, 'giao buổi tối');
+  assert.equal(standalone.issues.length, 0);
+});
+
+test('leading product markers are removed while interior hyphens and numeric product text stay', () => {
+  for (const marker of ['- ', '– ', '— ', '• ', '● ', '--- ']) {
+    const draft = one('Lan\t' + marker + 'Son Dior unbox - túi 100k');
+    assert.equal(draft.item, 'Son Dior unbox - túi', marker);
+  }
+  assert.equal(one('Lan\t-Brand A-B 100k').item, '-Brand A-B');
+  assert.equal(one('Lan\n2 Son 100k').item, '2 Son');
+  assert.equal(one('Lan\n2 Son 100k').amountVnd, 100000);
+  assert.equal(Object.hasOwn(one('Lan\n2 Son 100k'), 'quantity'), false);
+});
+
+test('nested parentheses are preserved in notes and unmatched parentheses need review', () => {
+  const nested = one('Lan (Thread (tài khoản phụ))\t- Son A-B 100k (SHIP COD)');
+  assert.equal(nested.name, 'Lan');
+  assert.equal(nested.note, 'Thread (tài khoản phụ)\nSHIP COD');
+  assert.equal(nested.item, 'Son A-B');
+  assert.equal(nested.issues.length, 0);
+  const unfinished = one('Lan\t- Son A-B 100k (giao buổi tối');
+  assert.equal(unfinished.item, 'Son A-B (giao buổi tối');
+  assert.ok(codes(unfinished).includes('unmatched_parentheses'));
+  assert.equal(unfinished.sourceText, 'Lan\t- Son A-B 100k (giao buổi tối');
+  assert.ok(codes(one('Lan\t- Son A-B 100k ghi chú)')).includes('unmatched_parentheses'));
+  assert.equal(one('Lan (Facebook ck)\tSon 100k').pay, 'Chưa rõ');
+  assert.equal(one('Lan | Son | 100k | (Facebook ck)').pay, 'Chưa rõ');
+});
+
+test('older block input remains supported without adding a quantity field', () => {
+  const { drafts } = parser.parse('Ha anh tran\n2 Son dưỡng ppr 100k\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nBảo Ngọc\nSon Dior 009 unbox - túi\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nBảo Ngọc\nKem dưỡng EM 30ml 225K\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nTrúc (Thread naautuu_nt)\nSon Dior 029 unbox 340k\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nPhuong Thao IG\nSon Dior 029 fullbox + túi 590k\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nĐoàn Lâm Anh\nSon Dior 024 unbox 340k\n(SHIP COD - ĐÃ ĐẶT HÀNG)');
+  assert.equal(drafts.length, 6);
+  assert.equal(drafts.filter(draft => !draft.issues.length).length, 5);
+  assert.equal(Object.hasOwn(drafts[0], 'quantity'), false);
+  assert.equal(drafts[0].candidateAmountVnd, 100000);
+  assert.equal(drafts[0].amountVnd, 100000);
+  assert.equal(drafts[0].item, '2 Son dưỡng ppr');
+  assert.ok(codes(drafts[1]).includes('missing_price'));
+  assert.equal(drafts[2].item, 'Kem dưỡng EM 30ml');
+  assert.equal(drafts[3].item, 'Son Dior 029 unbox');
+  assert.equal(drafts[3].pay, 'COD');
+  assert.equal(drafts[3].del, 'Chưa giao');
+});
+
+test('explicit Vietnamese money notation normalizes to whole VND', () => {
+  for (const [input, expected] of [['340k', 340000], ['340K', 340000], ['340.000đ', 340000], ['340 000 ₫', 340000], ['340000 VNĐ', 340000], ['340.000', 340000], ['1tr2', 1200000], ['1tr250', 1250000], ['1,2tr', 1200000], ['1.2 triệu', 1200000], ['12,5k', 12500], ['0.125k', 125], ['1.001k', 1001], ['100 nghìn', 100000]]) {
+    assert.equal(one('Lan\nSon ' + input).amountVnd, expected, input);
+  }
+});
+
+test('explicit per-item prices require a manually entered order total without multiplication', () => {
+  for (const text of ['2 Son 100k/cây', '2 x Son 100k/sp', 'Son x2 100k/sp']) {
+    const draft = one('Lan\n' + text);
+    assert.equal(draft.amountVnd, null);
+    assert.ok(codes(draft).includes('missing_price'));
+    assert.ok(codes({ ...draft, reviewed: true }).includes('missing_price'));
+    assert.equal(codes({ ...draft, amountVnd: 200000, priceBasis: 'total' }).length, 0);
+  }
+  const unitColumn = one('Tên khách\tSản phẩm\tSố lượng\tĐơn giá (nghìn đồng)\nLan\tSon\t2\t100');
+  assert.equal(unitColumn.amountVnd, null);
+  assert.equal(unitColumn.note, 'Số lượng: 2');
+  assert.ok(codes(unitColumn).includes('missing_price'));
+  assert.equal(parser.resolvePrice, undefined);
+});
+
+test('product codes, sizes and phone numbers never become money', () => {
+  for (const item of ['Son Dior 029', 'Kem EM 30ml SPF50', 'Serum 30 ml', 'Serum SKU100KX', 'Liên hệ 0901234567', 'Liên hệ 090.123.4567']) {
+    const draft = one('Lan\n' + item);
+    assert.equal(draft.amountVnd, null, item);
+    assert.equal(draft.item, item);
+  }
+  assert.equal(one('Lan\n30 ml kem 100k').item, '30 ml kem');
+});
+
+test('status lines separate adjacent orders without blank lines', () => {
+  const { drafts } = parser.parse('Lan\nSon 100k\nSHIP COD\nĐÃ ĐẶT HÀNG\nNgọc\nKem 225k\nĐÃ CK\nĐÃ GIAO');
+  assert.equal(drafts.length, 2);
+  assert.equal(drafts[0].name, 'Lan');
+  assert.equal(drafts[0].pay, 'COD');
+  assert.equal(drafts[1].pay, 'CK');
+  assert.equal(drafts[1].del, 'Đã giao');
+  assert.equal(one('Lan\nSon 100k\nChưa CK').pay, 'Chưa thanh toán');
+  assert.equal(one('Lan\nSon Dior 029 unbox 340k COD').pay, 'COD');
+  assert.equal(one('Lan\nSon Dior 029 unbox 340k COD').item, 'Son Dior 029 unbox');
+  assert.equal(one('Lan\nSon 100k (SHIP COD - ĐÃ ĐẶT HÀNG)').del, 'Chưa giao');
+});
+
+test('tab and pipe tables preserve blank fields and understand column headers', () => {
+  const { drafts } = parser.parse('Tên khách\tSản phẩm\tSố lượng\tThành tiền (nghìn đồng)\tThanh toán\nLan\tSon Dior 029\t2\t100\tCOD\nNgọc\tKem 30ml\t1\t225\tCK');
+  assert.equal(drafts.length, 2);
+  assert.equal(drafts[0].amountVnd, 100000);
+  assert.equal(drafts[0].note, 'Số lượng: 2');
+  assert.equal(drafts[0].item, 'Son Dior 029');
+  assert.equal(drafts[1].amountVnd, 225000);
+  assert.equal(one('Lan | Son 30ml | 225k | COD').amountVnd, 225000);
+  assert.ok(codes(one('Lan\t\t225k')).includes('missing_item'));
+  assert.ok(codes(one('| Son | 100k')).includes('missing_name'));
+  assert.equal(one('\tSon\t100k').item, 'Son');
+  assert.ok(codes(one('\tSon\t100k')).includes('missing_name'));
+  assert.equal(one('Lan\nSon\nGiá: 340000đ').amountVnd, 340000);
+  assert.equal(one('Tên khách | Sản phẩm | Giá (₫)\nLan | Son | 340000').amountVnd, 340000);
+});
+
+test('bare prices without currency require an explicit total instead of guessing a unit', () => {
+  const draft = one('Lan | Son | 340 | COD');
+  assert.equal(draft.amountVnd, null);
+  assert.ok(codes(draft).includes('ambiguous_money_unit'));
+  assert.ok(codes({ ...draft, reviewed: true }).includes('missing_price'));
+  assert.equal(codes({ ...draft, amountVnd: 340000, reviewed: true, priceBasis: 'total' }).length, 0);
+});
+
+test('same customer stays separate; repeated blocks require duplicate review', () => {
+  const { drafts } = parser.parse('Ngọc\nSon 100k\n\nNgọc\nKem 225k');
+  assert.equal(drafts.length, 2);
+  assert.ok(drafts.every(draft => !draft.issues.length));
+  const duplicated = parser.parse('Ngọc\nSon 100k\n\nNgọc\nSon 100k').drafts;
+  assert.ok(duplicated.every(draft => codes(draft).includes('possible_duplicate')));
+  assert.equal(codes({ ...duplicated[0], reviewed: true }).length, 0);
+});
+
+test('multiple prices and leftover lines remain reviewable and preserve their source', () => {
+  const draft = one('Lan\nSon 340k, ship 30k\nCọc 100k');
+  assert.equal(draft.amountVnd, null);
+  assert.ok(codes(draft).includes('multiple_money'));
+  assert.ok(codes(draft).includes('unparsed_text'));
+  assert.ok(draft.sourceText.includes('Cọc 100k'));
+  assert.ok(draft.note.includes('Cọc 100k'));
+  assert.ok(codes({ ...draft, reviewed: true }).includes('missing_price'));
+  assert.equal(codes({ ...draft, reviewed: true, amountVnd: 370000, priceBasis: 'total' }).length, 0);
+});
+
+test('unrecognized partial text produces an incomplete draft, not an invented order', () => {
+  const draft = one('Nhớ gọi lại khách ngày mai');
+  assert.equal(draft.name, '');
+  assert.equal(draft.amountVnd, null);
+  assert.ok(codes(draft).includes('missing_name'));
+  assert.ok(codes(draft).includes('missing_price'));
+  assert.ok(codes(one('SHIP COD')).includes('missing_item'));
+});
+
+test('manual edits recalculate validation while structural acknowledgments stay explicit', () => {
+  const draft = one('Lan\nSon');
+  assert.ok(codes({ ...draft, amountVnd: 340000, priceBasis: 'total' }).length === 0);
+  for (const invalid of [-1, NaN, Infinity, 0.5, 9000000000001]) assert.ok(codes({ ...draft, amountVnd: invalid }).includes('invalid_amount'));
+  assert.ok(codes(one('Lan\nSon 0.0001k')).includes('invalid_amount'));
+  assert.ok(codes({ ...draft, name: ' ', reviewed: true }).includes('missing_name'));
+  const extra = { ...draft, amountVnd: 340000, issues: [{ code: 'existing_duplicate', message: 'Already in demo' }] };
+  assert.ok(codes(extra).includes('existing_duplicate'));
+  assert.equal(codes({ ...extra, reviewed: true }).length, 0);
+});
+
+test('HTML stays literal data, and line endings and Unicode spaces normalize', () => {
+  const draft = one('<img src=x onerror=alert>\r\nSon\u00a0340k\r\n\r\n');
+  assert.equal(draft.name, '<img src=x onerror=alert>');
+  assert.equal(draft.amountVnd, 340000);
+  assert.equal(draft.item, 'Son');
+});
+
+test('empty input and explicit limits fail without truncation', () => {
+  assert.throws(() => parser.parse('  \n '), /Hãy dán/);
+  assert.throws(() => parser.parse(null), /Hãy dán/);
+  assert.throws(() => parser.parse('x'.repeat(20001)), /20.000/);
+  assert.equal(parser.parse(Array.from({ length: 100 }, (_, index) => 'Khách ' + index + '\nSon 1k').join('\n\n')).drafts.length, 100);
+  assert.throws(() => parser.parse(Array.from({ length: 101 }, (_, index) => 'Khách ' + index + '\nSon 1k').join('\n\n')), /100 đơn/);
+});
+
+console.log('\n' + checks + ' parser checks passed.');

@@ -35,3 +35,17 @@ assert(!nodes.orderSheet.open);assert.equal(refreshes,1);assert.equal(redirects,
 click();rejectSave=true;releaseSave=null;context.editorDirty=true;
 await vm.runInContext('saveOrder({preventDefault(){}})',context);assert(nodes.orderSheet.open);assert(context.editorDirty);assert(context.message.includes('offline'));assert(!context.busy);
 console.log('PASS: sheet opens, dirty cancel confirmation, focus return, busy close guard, single insert, dashboard refresh without redirect, failed save keeps form.');
+
+// Quick import shares the sheet and must not be lost through its normal controls.
+let quickBusy=true,quickPending=true,quickResets=0;
+context.window.quickOrderState={isBusy:()=>quickBusy,hasPending:()=>quickPending,reset(){quickPending=false;quickResets++;}};
+context.editorDirty=false;confirmation=true;
+nodes.closeOrderSheet.listeners.click();assert(nodes.orderSheet.open);assert.equal(quickResets,0);
+const priorInserts=inserts;
+await vm.runInContext('saveOrder({preventDefault(){}})',context);assert.equal(inserts,priorInserts);
+quickBusy=false;confirmation=false;
+nodes.closeOrderSheet.listeners.click();assert(nodes.orderSheet.open);assert.equal(quickResets,0);
+confirmation=true;nodes.closeOrderSheet.listeners.click();assert(!nodes.orderSheet.open);assert.equal(quickResets,1);
+click();quickPending=true;context.window.orderSheetSaved();assert(nodes.orderSheet.open,'saving a manual order preserves pending quick drafts');
+nodes.orderSheet.close();quickBusy=true;assert(click());assert(nodes.orderSheet.open,'restored uncertain imports remain reachable after reload');assert.equal(quickResets,1);
+console.log('PASS: quick scan/save blocks closing and manual writes; pending quick drafts need confirmation and survive manual saves.');
