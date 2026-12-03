@@ -316,7 +316,7 @@
     const annotations = extractParenthetical(source);
     if (annotations.unbalanced || /[\n\t|]/.test(source)) return null;
     const natural = naturalOrder(annotations.text);
-    if (!natural) return null;
+    if (!natural || /\s+(?:mua|lấy|lay|đặt|dat|chốt|chot|order)\s+/iu.test(natural.item)) return null;
     const parts = natural.item.split(/,\s*|\s*;\s*/).map(clean);
     if (parts.length < 2 || parts.some(p => !p)) return null;
     const first = parts.shift();
@@ -325,7 +325,7 @@
       const tokens = findMoney(value, false);
       if (tokens.length !== 1 || clean(value.slice(tokens[0].index + tokens[0].length))) return null;
       const item = clean(value.slice(0, tokens[0].index)).replace(/\s+(?:giá|tổng|thành tiền)$/iu, '');
-      if (!item || /\b\d+\s*(?:x|cây|chai|hộp|sp)\b/iu.test(item) || isUnitPrice(value)) return null;
+      if (!item || /^(?:khách|chị|anh|bé|cô|em)\s+/iu.test(item) || /\b\d+\s*(?:x|cây|chai|hộp|sp)\b/iu.test(item) || isUnitPrice(value)) return null;
       const amount = explicitMoney(tokens[0].raw);
       return amount === null ? null : { item, amount };
     };
