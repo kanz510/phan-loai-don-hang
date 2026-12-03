@@ -15,12 +15,36 @@ const resultFor = (draft, patch = {}) => ({ segments: [{ id: draft.id, remaining
   priceBasis: 'total', sourceText: draft.sourceText, ...patch
 }] }] });
 
-test('the five approved examples need no AI; known unit prices and duplicate-only issues stay for review', () => {
+test('the five approved examples and duplicate-only issues stay local; unit prices reach automatic AI', () => {
   const drafts = local(sample);
   assert.equal(flow.aiCandidates(drafts).segments.length, 0);
   assert.equal(drafts.reduce((sum, draft) => sum + draft.amountVnd, 0), 2045000);
-  assert.equal(flow.aiCandidates(local('An\tSon 340k/cây')).segments.length, 0);
+  assert.equal(flow.aiCandidates(local('An\tSon 340k/cây')).segments.length, 1);
+  assert.equal(flow.aiCandidates(local('An\t2 son 340k/cây, cọc 200k')).segments.length, 1);
   assert.equal(flow.aiCandidates(local('An\tSon 340k\nAn\tSon 340k')).segments.length, 0);
+});
+
+test('verified arithmetic and source-grounded warnings survive the AI merge without making candidates into totals', () => {
+  const drafts = local('Hoa lấy 2 son mỗi cây 340k; cọc 200k rồi nha');
+  const requested = flow.aiCandidates(drafts).segments;
+  const note = '2 × 340.000đ = 680.000đ\nĐã cọc: 200.000đ\nCòn phải thu: 480.000đ';
+  const computed = flow.mergeAI(drafts, requested, resultFor(drafts[0], {
+    item: '2 son', amountVnd: 680000, note,
+    issues: [{ code: 'calculated_total', message: 'Thành tiền được tính từ đơn giá đã xác minh.' }, { code: 'calculated_total', message: 'Duplicate' }, { code: 'unknown', message: 'Ignored' }]
+  }));
+  assert.equal(computed.drafts[0].amountVnd, 680000);
+  assert.equal(computed.drafts[0].note, note);
+  assert.deepEqual(computed.drafts[0].issues.map(issue => issue.code), ['ai_review', 'calculated_total']);
+  assert.deepEqual(parser.validateDraft({ ...computed.drafts[0], reviewed: true }), []);
+  const missing = flow.mergeAI(drafts, requested, resultFor(drafts[0], {
+    amountVnd: null, candidateAmountVnd: 340000, priceBasis: 'unit',
+    issues: [{ code: 'ambiguous_calculation', message: 'Chưa rõ số lượng.' }, { code: 'unaccounted_money', message: 'Chưa rõ khoản 200k.' }]
+  }));
+  assert.equal(missing.drafts[0].amountVnd, null);
+  assert.equal(missing.drafts[0].candidateAmountVnd, 340000);
+  assert.ok(missing.drafts[0].issues.some(issue => issue.code === 'ambiguous_calculation'));
+  assert.ok(missing.drafts[0].issues.some(issue => issue.code === 'unaccounted_money'));
+  assert.ok(parser.validateDraft({ ...missing.drafts[0], reviewed: true }).some(issue => issue.code === 'missing_price'));
 });
 
 test('only failed source segments are sent, with a bounded request rather than repeated AI calls', () => {
@@ -59,6 +83,28 @@ test('unsupported, partial and silently omitted text retain the original local d
   assert.equal(flow.mergeAI(drafts, requested, empty).drafts[0], drafts[0]);
 });
 
+test('complete AI segments can improve independently while incomplete siblings retain their original drafts', () => {
+  const drafts = local('Hoa lấy kem 225k nha\nHà lấy son 340k nha');
+  const requested = flow.aiCandidates(drafts).segments;
+  assert.equal(requested.length, 2);
+  const first = resultFor(drafts[0]).segments[0];
+  const second = { id: drafts[1].id, drafts: [], remainingText: drafts[1].sourceText };
+  const merged = flow.mergeAI(drafts, requested, { segments: [first, second] });
+  assert.equal(merged.replaced, 1);
+  assert.equal(merged.unresolved, 1);
+  assert.equal(merged.drafts[0].aiAssisted, true);
+  assert.equal(merged.drafts[1], drafts[1]);
+});
+
+test('AI responses cannot replace a changed, saved or mismatched request snapshot', () => {
+  const drafts = local('Hoa lấy kem 225k nha'), requested = flow.aiCandidates(drafts).segments;
+  const payload = resultFor(drafts[0]);
+  assert.throws(() => flow.mergeAI([{ ...drafts[0], sourceText: 'New source' }], requested, payload));
+  assert.throws(() => flow.mergeAI([{ ...drafts[0], saved: true }], requested, payload));
+  assert.throws(() => flow.mergeAI([], requested, payload));
+  assert.throws(() => flow.mergeAI(drafts, [requested[0], requested[0]], { segments: [payload.segments[0], payload.segments[0]] }));
+});
+
 test('unknown IDs, duplicate spans, invented source and invalid amounts cannot replace drafts', () => {
   const drafts = local('Hoa lấy kem 225k nha'), requested = flow.aiCandidates(drafts).segments;
   const foreign = resultFor(drafts[0]); foreign.segments[0].id = 'another';
@@ -67,6 +113,8 @@ test('unknown IDs, duplicate spans, invented source and invalid amounts cannot r
   assert.throws(() => flow.mergeAI(drafts, requested, overlap));
   assert.throws(() => flow.mergeAI(drafts, requested, resultFor(drafts[0], { sourceText: 'Lan mua đồ' })));
   for (const amountVnd of [-1, 0.5, 9000000000001, '225000']) assert.throws(() => flow.mergeAI(drafts, requested, resultFor(drafts[0], { amountVnd })));
+  assert.throws(() => flow.mergeAI(drafts, requested, resultFor(drafts[0], { candidateAmountVnd: '225000' })));
+  assert.throws(() => flow.mergeAI(drafts, requested, resultFor(drafts[0], { issues: [{ code: 'calculated_total', message: 'x'.repeat(1001) }] })));
 });
 
 test('save payload is immutable, complete receipts are required, and uncertain retries stay frozen', () => {

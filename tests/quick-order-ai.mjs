@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHandler,validateImportSegments,validateImportOutput} from '../supabase/functions/order-chat/core.mjs';
+import parser from '../quick-order-parser.js';
+import flow from '../quick-order-flow.js';
 let checks=0;
 const test=async(name,run)=>{await run();checks++;console.log('✓ '+name);};
 const source='Trúc ( Thread naautuu_nt ) → - Son Dior 029 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )';
@@ -62,6 +64,8 @@ await test('input and result bounds reject oversized or conflicting work without
  assert.throws(()=>validate(Array.from({length:101},()=>raw()),[{id:'draft-1',sourceText}]));
 });
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
+const rawV2=(overrides={})=>({sourceText:source,name:'Trúc',items:[{parts:['Son Dior 029 unbox'],quantityText:'',unitPriceText:'',lineTotalText:'340k'}],totalText:'',depositText:'',shippingText:'',discountText:'',balanceText:'',pay:'COD',del:'Chưa giao',note:'',...overrides});
+const apiOutput=(drafts=[rawV2()],id='draft-1')=>({schemaVersion:2,segments:[{id,drafts}]});
 function harness(settings={}){
  const calls=[],logs=[],providerBodies=[];let modelCount=0;
  const values={SUPABASE_URL:'https://db.test',SUPABASE_ANON_KEY:'public-test',XKIRO_API_KEY:'private-xkiro-test',GROQ_API_KEY:'private-groq-test',...settings.env};
@@ -75,7 +79,7 @@ function harness(settings={}){
    modelCount++;const body=JSON.parse(options.body);providerBodies.push(body);
    assert.equal(body.tools,undefined);assert.equal(body.tool_choice,undefined);assert.equal(body.messages.length,2);
    if(settings.provider)return settings.provider({url,options,body,attempt:modelCount});
-   return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(output())}}]});
+   return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(apiOutput())}}]});
   }
   throw Error('Unexpected network request');
  };
@@ -85,10 +89,23 @@ const req=(body={action:'parse_orders',segments:[segment]},headers={})=>new Requ
 await test('authorized import reuses server keys, charges one quota and never reads/writes orders',async()=>{
  const h=harness(),res=await h.handler(req());assert.equal(res.status,200);const body=await res.json();assert.equal(body.segments[0].drafts[0].amountVnd,340000);
  assert.equal(h.calls.filter(call=>call.url.includes('/consume_order_chat_quota')).length,1);assert.equal(h.calls.filter(call=>call.url.includes('/chat/completions')).length,1);
- assert.equal(h.calls.filter(call=>call.url.includes('/orders')).length,0);assert.ok(h.calls.find(call=>call.url.includes('/chat/completions')).options.headers.Authorization.includes('private-xkiro-test'));
+ assert.equal(h.calls.filter(call=>call.url.includes('/orders')).length,0);assert.ok(h.calls.find(call=>call.url.includes('/chat/completions')).options.headers.Authorization.includes('private-groq-test'));
+ assert.equal(h.providerBodies[0].model,'openai/gpt-oss-120b');assert.equal(h.providerBodies[0].response_format.type,'json_schema');assert.equal(h.providerBodies[0].response_format.json_schema.strict,true);
  assert.deepEqual(JSON.parse(h.providerBodies[0].messages[1].content),{segments:[segment]});
  assert.ok(!JSON.stringify(body).includes('private'));assert.ok(!JSON.stringify(h.logs).includes(source));assert.ok(!JSON.stringify(h.logs).includes('private'));
  assert.ok(h.calls.filter(call=>call.url.includes('db.test')).every(call=>call.options.headers.Authorization==='Bearer user-test'));
+});
+await test('automatic candidate through server and frontend keeps gross total and separate deposit',async()=>{
+ const sourceText='Lan lấy 2 cây Dior 029 giá 340k/cây, thêm túi 50k, cọc 200k, mai ship COD.';
+ const drafts=parser.parse(sourceText).drafts,requested=flow.aiCandidates(drafts).segments;
+ assert.equal(requested.length,1);
+ const extracted=rawV2({sourceText,name:'Lan',items:[{parts:['Dior 029'],quantityText:'2 cây',unitPriceText:'340k/cây',lineTotalText:''},{parts:['túi'],quantityText:'',unitPriceText:'',lineTotalText:'50k'}],depositText:'cọc 200k',pay:'COD',del:'Chưa rõ',note:'mai ship COD'});
+ const h=harness({provider:()=>json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(apiOutput([extracted],requested[0].id))}}]})});
+ const response=await h.handler(req({action:'parse_orders',segments:requested}));assert.equal(response.status,200);
+ const merged=flow.mergeAI(drafts,requested,await response.json());assert.equal(merged.replaced,1);
+ const result=merged.drafts[0];assert.equal(result.amountVnd,730000);assert.equal(result.pay,'COD');assert.match(result.note,/Đã cọc: 200\.000đ/);assert.match(result.note,/Còn phải thu: 530\.000đ/);
+ assert.ok(result.issues.some(issue=>issue.code==='calculated_total'));assert.deepEqual(parser.validateDraft({...result,reviewed:true}),[]);
+ const rows=flow.snapshotRows([{...result,importId:crypto.randomUUID(),commissionVnd:0}]);assert.equal(rows[0].price,730);assert.equal(rows[0].note,result.note);
 });
 await test('auth, origin, membership, missing keys and quota fail closed before any model call',async()=>{
  for(const [settings,headers,expected] of [[{}, {Authorization:''},401],[{}, {Origin:'https://evil.test'},403],[{auth:false},{},401],[{member:false},{},403],[{quota:false},{},429],[{quotaMissing:true},{},503],[{env:{XKIRO_API_KEY:null,GROQ_API_KEY:null}},{},503]]){
@@ -98,19 +115,61 @@ await test('auth, origin, membership, missing keys and quota fail closed before 
  assert.equal((await h.handler(req(null))).status,400);assert.equal((await h.handler(req({action:'delete_orders',segments:[segment]}))).status,400);
 });
 await test('provider failover preserves one quota and validates every result; no unconfigured Render route',async()=>{
- const h=harness({provider:({attempt,body})=>attempt<3?json({choices:[{finish_reason:'stop',message:{content:'{"segments":[]}'}}]}):json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(output())}}]})});
- assert.equal((await h.handler(req())).status,200);assert.equal(h.providerBodies.length,3);assert.deepEqual(h.providerBodies.at(-1).response_format,{type:'json_object'});assert.equal(h.calls.filter(call=>call.url.includes('/consume_order_chat_quota')).length,1);
+ const h=harness({provider:({attempt,body})=>attempt<3?json({choices:[{finish_reason:'stop',message:{content:'{"segments":[]}'}}]}):json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(apiOutput())}}]})});
+ assert.equal((await h.handler(req())).status,200);assert.equal(h.providerBodies.length,3);assert.equal(h.providerBodies.at(-1).response_format.type,'json_schema');assert.equal(h.calls.filter(call=>call.url.includes('/consume_order_chat_quota')).length,1);
+ assert.deepEqual(h.providerBodies.map(body=>body.model),['openai/gpt-oss-120b','qwen/qwen3.8-max:free','openai/gpt-oss-20b']);
+ assert.equal(h.providerBodies[1].max_tokens,8192);assert.equal(h.providerBodies[1].reasoning_effort,'off');
  assert.ok(h.calls.every(call=>!call.url.includes('onrender.com')));
  const fail=harness({provider:()=>json({error:{message:'PRIVATE_PROVIDER_BODY'}},503)}),response=await fail.handler(req());assert.equal(response.status,502);assert.ok(!JSON.stringify(await response.json()).includes('PRIVATE'));assert.ok(!JSON.stringify(fail.logs).includes('PRIVATE'));
 });
+await test('valid JSON with no drafts or unverifiable money triggers semantic fallback',async()=>{
+ const h=harness({provider:({attempt})=>json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(attempt===1?apiOutput([]):attempt===2?apiOutput([rawV2({items:[{parts:['Son Dior 029 unbox'],quantityText:'',unitPriceText:'',lineTotalText:''}]})]):apiOutput())}}]})});
+ const res=await h.handler(req());assert.equal(res.status,200);assert.equal(h.providerBodies.length,3);
+ assert.equal((await res.json()).segments[0].drafts[0].amountVnd,340000);
+ assert.equal(h.logs.filter(event=>event.event==='order_import_incomplete').length,2);
+ assert.equal(h.logs.filter(event=>event.event==='order_import_success').length,1);
+});
+await test('fallback sends only unresolved segments and cannot overwrite completed siblings',async()=>{
+ const otherSource='Lan → Son 500k',other={id:'draft-2',sourceText:otherSource};
+ const otherDraft=rawV2({sourceText:otherSource,name:'Lan',items:[{parts:['Son'],quantityText:'',unitPriceText:'',lineTotalText:'500k'}],pay:'Chưa rõ',del:'Chưa rõ'});
+ const h=harness({provider:({attempt,body})=>{
+  const inputs=JSON.parse(body.messages[1].content).segments;
+  if(attempt===1){assert.deepEqual(inputs,[segment,other]);return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({schemaVersion:2,segments:[{id:segment.id,drafts:[rawV2()]},{id:other.id,drafts:[]}]})}}]});}
+  assert.deepEqual(inputs,[other]);return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({schemaVersion:2,segments:[{id:other.id,drafts:[otherDraft]}]})}}]});
+ }});
+ const response=await h.handler(req({action:'parse_orders',segments:[segment,other]}));assert.equal(response.status,200);
+ const result=await response.json();assert.equal(result.segments[0].drafts[0].name,'Trúc');assert.equal(result.segments[1].drafts[0].amountVnd,500000);assert.equal(h.providerBodies.length,2);
+ assert.equal(h.calls.filter(call=>call.url.includes('/consume_order_chat_quota')).length,1);
+});
+await test('later failed providers preserve earlier grounded drafts and missing text',async()=>{
+ const partialSource=source+'\nCòn một đơn chưa rõ giá';
+ const h=harness({provider:({attempt})=>attempt===1?json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(apiOutput())}}]}):json({error:'private'},503)});
+ const response=await h.handler(req({action:'parse_orders',segments:[{...segment,sourceText:partialSource}]}));assert.equal(response.status,200);
+ const result=await response.json();assert.equal(result.segments[0].drafts[0].amountVnd,340000);assert.match(result.segments[0].remainingText,/Còn một đơn/);
+ assert.equal(h.providerBodies.length,3);assert.equal(h.logs.some(event=>event.event==='order_import_success'),false);
+});
+await test('known missing prices stay null when every model leaves them unresolved',async()=>{
+ const sourceText='Lan → Son Dior 029 (mai giao)',missing=rawV2({sourceText,name:'Lan',items:[{parts:['Son Dior 029'],quantityText:'',unitPriceText:'',lineTotalText:''}],pay:'Chưa rõ',del:'Chưa rõ'});
+ const h=harness({provider:()=>json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(apiOutput([missing]))}}]})});
+ const response=await h.handler(req({action:'parse_orders',segments:[{...segment,sourceText}]}));assert.equal(response.status,200);assert.equal(h.providerBodies.length,3);
+ const draft=(await response.json()).segments[0].drafts[0];assert.equal(draft.amountVnd,null);assert.equal(draft.priceBasis,'missing');assert.ok(draft.issues.some(issue=>issue.code==='missing_price'));
+ assert.equal(h.logs.some(event=>event.event==='order_import_success'),false);
+});
+await test('merged provider attempts cannot exceed the overall 100-order bound',async()=>{
+ const sourceText='Lan → Son 500k',many=Array.from({length:100},()=>rawV2({sourceText,name:'Lan',items:[{parts:['Son'],quantityText:'',unitPriceText:'',lineTotalText:'500k'}],pay:'Chưa rõ',del:'Chưa rõ'}));
+ const second={id:'draft-2',sourceText:many.map(draft=>draft.sourceText).join('\n')};
+ const h=harness({provider:({attempt})=>json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({schemaVersion:2,segments:attempt===1?[{id:segment.id,drafts:[rawV2()]},{id:second.id,drafts:[]}]:[{id:second.id,drafts:many}]})}}]})});
+ const response=await h.handler(req({action:'parse_orders',segments:[segment,second]}));assert.equal(response.status,200);
+ const result=await response.json();assert.equal(result.segments[0].drafts[0].amountVnd,340000);assert.equal(result.segments[1].drafts.length,0);assert.equal(result.segments[1].remainingText,second.sourceText);
+});
 await test('truncated, tool-bearing and oversized AI output cannot become drafts',async()=>{
- for(const provider of [()=>json({choices:[{finish_reason:'length',message:{content:JSON.stringify(output())}}]}),()=>json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(output()),tool_calls:[{function:{name:'save_orders'}}]}}]}),()=>new Response('x'.repeat(240001))]){
+ for(const provider of [()=>json({choices:[{finish_reason:'length',message:{content:JSON.stringify(apiOutput())}}]}),()=>json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(apiOutput()),tool_calls:[{function:{name:'save_orders'}}]}}]}),()=>json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(output())}}]}),()=>new Response('x'.repeat(240001))]){
   const h=harness({provider});assert.equal((await h.handler(req())).status,502);
  }
 });
 await test('Vietnamese 20k-character payload is accepted without a mistaken 20k-byte ceiling',async()=>{
  const sourceText='ế'.repeat(20000),segments=[{id:'utf8',sourceText}];
- const h=harness({provider:()=>json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({segments:[{id:'utf8',drafts:[]}]})}}]})});
+ const h=harness({provider:()=>json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({schemaVersion:2,segments:[{id:'utf8',drafts:[]}]})}}]})});
  const response=await h.handler(req({action:'parse_orders',segments}));assert.equal(response.status,200);assert.equal((await response.json()).segments[0].remainingText,sourceText);
  assert.equal((await h.handler(req({action:'parse_orders',segments:[{id:'too-long',sourceText:sourceText+'ế'}]}))).status,400);
  const oversized=new Request('https://db.test/functions/v1/order-chat',{method:'POST',headers:{Authorization:'Bearer user-test'},body:'x'.repeat(150001)});assert.equal((await h.handler(oversized)).status,400);
@@ -123,6 +182,6 @@ await test('existing chat GET and deterministic statistics still follow their or
 });
 await test('Dashboard entrypoint exactly mirrors the tested runtime-neutral handler',()=>{
  const read=name=>readFileSync(new URL('../supabase/functions/order-chat/'+name,import.meta.url),'utf8');
- assert.equal(read('index.ts'),'// @ts-nocheck\n// Generated from core.mjs; deploy this single file via Supabase Dashboard.\n'+read('core.mjs')+'\nDeno.serve(createHandler({env:(name: string)=>Deno.env.get(name)}));\n');
+ assert.ok(read('index.ts')==='// @ts-nocheck\n// Generated from core.mjs; deploy this single file via Supabase Dashboard.\n'+read('core.mjs')+'\nDeno.serve(createHandler({env:(name: string)=>Deno.env.get(name)}));\n','Run node scripts/build-order-chat.mjs before deploying or committing the handler.');
 });
 console.log(`PASS ${checks} quick-import backend groups.`);

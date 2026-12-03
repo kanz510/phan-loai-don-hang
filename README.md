@@ -73,6 +73,10 @@ Mục **Lọc theo thời gian** ở danh sách dùng ngày tạo đơn theo **A
 
 ## Trợ lý Hỏi May: AI và tra cứu nhanh
 
+Tính năng **Thêm Đơn Nhanh** trong biểu mẫu thêm đơn dùng bộ quét trên trình
+duyệt và chỉ gọi AI cho phần chưa đọc được. Xem [luồng nhập đơn và cách xác minh
+giá, cọc, tổng tiền](QUICK-ORDER-AI.md) để triển khai hoặc kiểm thử riêng tính năng này.
+
 Nút **Hỏi May** ở góc phải các trang tổng quan, danh sách và biểu mẫu, chỉ hiện khi tài khoản có quyền truy cập. `order-assistant.js` có hai chế độ. **Tra cứu nhanh** đọc danh sách đã đồng bộ trong bộ nhớ, không gọi AI. **AI** dùng Supabase Edge Function để gọi OpenAI, hiểu câu hỏi tự nhiên và nhớ tối đa 8 tin nhắn gần nhất trong trang. Xem [AI-SETUP.md](AI-SETUP.md) để thêm khóa máy chủ, SQL giới hạn lượt và triển khai hàm. Chưa cấu hình thì mặc định vẫn dùng Tra cứu nhanh. Cả hai chỉ đọc đơn, không lưu cuộc chat lâu dài. Đăng xuất/đổi tài khoản sẽ xóa cuộc chat. Trang tài khoản không hiển thị trợ lý.
 
 Ví dụ: `Tìm đơn của Lan`, `Tìm son Dior`, `Đơn chưa giao`, `Đơn đã hủy tháng 10/2026`, `Hoa hồng tháng này`, `Tổng quan hôm nay`, `Tổng quan ngày 29/10/2026`, `Tổng quan năm 2026`. Có thể dùng không dấu; hỗ trợ hôm qua, tháng trước, năm trước. Tháng không ghi năm dùng năm hiện tại tại Việt Nam. Khoảng ngày, tuần/quý hoặc lọc thanh toán cần dùng trang Đơn hàng. Tìm kiếm tên/sản phẩm là một câu hỏi riêng.

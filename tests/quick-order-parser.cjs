@@ -68,7 +68,8 @@ test('leading product markers are removed while interior hyphens and numeric pro
   }
   assert.equal(one('Lan\t-Brand A-B 100k').item, '-Brand A-B');
   assert.equal(one('Lan\n2 Son 100k').item, '2 Son');
-  assert.equal(one('Lan\n2 Son 100k').amountVnd, 100000);
+  assert.equal(one('Lan\n2 Son 100k').amountVnd, null);
+  assert.ok(codes(one('Lan\n2 Son 100k')).includes('ambiguous_price_scope'));
   assert.equal(Object.hasOwn(one('Lan\n2 Son 100k'), 'quantity'), false);
 });
 
@@ -90,10 +91,11 @@ test('nested parentheses are preserved in notes and unmatched parentheses need r
 test('older block input remains supported without adding a quantity field', () => {
   const { drafts } = parser.parse('Ha anh tran\n2 Son dưỡng ppr 100k\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nBảo Ngọc\nSon Dior 009 unbox - túi\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nBảo Ngọc\nKem dưỡng EM 30ml 225K\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nTrúc (Thread naautuu_nt)\nSon Dior 029 unbox 340k\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nPhuong Thao IG\nSon Dior 029 fullbox + túi 590k\n(SHIP COD - ĐÃ ĐẶT HÀNG)\n\nĐoàn Lâm Anh\nSon Dior 024 unbox 340k\n(SHIP COD - ĐÃ ĐẶT HÀNG)');
   assert.equal(drafts.length, 6);
-  assert.equal(drafts.filter(draft => !draft.issues.length).length, 5);
+  assert.equal(drafts.filter(draft => !draft.issues.length).length, 4);
   assert.equal(Object.hasOwn(drafts[0], 'quantity'), false);
   assert.equal(drafts[0].candidateAmountVnd, 100000);
-  assert.equal(drafts[0].amountVnd, 100000);
+  assert.equal(drafts[0].amountVnd, null);
+  assert.ok(codes(drafts[0]).includes('ambiguous_price_scope'));
   assert.equal(drafts[0].item, '2 Son dưỡng ppr');
   assert.ok(codes(drafts[1]).includes('missing_price'));
   assert.equal(drafts[2].item, 'Kem dưỡng EM 30ml');
@@ -121,6 +123,47 @@ test('explicit per-item prices require a manually entered order total without mu
   assert.equal(unitColumn.note, 'Số lượng: 2');
   assert.ok(codes(unitColumn).includes('missing_price'));
   assert.equal(parser.resolvePrice, undefined);
+});
+
+test('an explicit quantity with unlabeled price never silently becomes a total', () => {
+  for (const product of ['2 cây Dior 029 340k', '2 Son Dior 029 340k', 'Son Dior 029 x2 340k', '2 x Son Dior 029 340k', 'Son Dior 029 ×2 340k']) {
+    const draft = one('Lan\t' + product);
+    assert.equal(draft.amountVnd, null, product);
+    assert.equal(draft.priceBasis, 'missing', product);
+    assert.equal(draft.candidateAmountVnd, 340000, product);
+    assert.ok(codes(draft).includes('ambiguous_price_scope'), product);
+    assert.ok(codes({ ...draft, reviewed: true }).includes('missing_price'), product);
+    assert.equal(Object.hasOwn(draft, 'quantity'), false);
+  }
+  assert.equal(one('Lan mua 2 cây Dior 029 340k').amountVnd, null);
+  assert.equal(one('Tên khách\tSản phẩm\tSố lượng\tGiá\nLan\tSon Dior 029\t2\t340k').amountVnd, null);
+  assert.equal(one('Lan\nSon Dior 029\nSố lượng: 2\nGiá: 340k').amountVnd, null);
+  for (const input of [
+    'Ngọc lấy 2 thỏi son 340k, cọc 100k',
+    'Ngọc lấy Son x2 340k, cọc 100k',
+    'Ngọc lấy 2 cây Dior 029 và 009 mỗi cây 340k, cọc 100k'
+  ]) assert.equal(one(input).amountVnd, null, input);
+  for (const product of ['Son Dior 029 340k', 'Kem EM 30ml 340k', '30 ml serum 340k', 'Son AX2 340k', '1 cây Dior 029 340k']) {
+    assert.equal(one('Lan\t' + product).amountVnd, 340000, product);
+  }
+  const unit = one('Lan\t2 cây Dior 029 340k/cây');
+  assert.equal(unit.priceBasis, 'unit');
+  assert.ok(!codes(unit).includes('ambiguous_price_scope'));
+});
+
+test('an explicit stated total remains usable even when a quantity is present', () => {
+  for (const input of [
+    'Lan\t2 cây Dior 029 tổng 680k',
+    'Lan\n2 Son Dior 029\nThành tiền: 680000đ',
+    'Lan\tSon Dior 029 x2, cả đơn 680k',
+    'Lan\tSon Dior 029 x2, 680k cho cả 2 cây',
+    'Tên khách\tSản phẩm\tSố lượng\tThành tiền (nghìn đồng)\nLan\tSon Dior 029\t2\t680'
+  ]) {
+    const draft = one(input);
+    assert.equal(draft.amountVnd, 680000, input);
+    assert.equal(draft.priceBasis, 'total', input);
+    assert.ok(!codes(draft).includes('ambiguous_price_scope'), input);
+  }
 });
 
 test('product codes, sizes and phone numbers never become money', () => {
@@ -268,5 +311,14 @@ test('V4 accepts sentence-ending punctuation from the exact copied example', () 
   assert.equal(one('Ngọc lấy son 340k, cọc 200k.').amountVnd, 340000);
   assert.equal(one('Ngọc lấy son 340k, thêm túi 50.000đ.').amountVnd, 390000);
   assert.equal(one('Ngọc lấy son 340k, cọc 500k.').amountVnd, null);
+});
+test('V4 preserves decimal commas inside prices while separating clauses', () => {
+  const source = 'Ngọc lấy Dior 029 và 009 mỗi cây 340k, thêm túi 1,5tr, cọc 200k, mai ship COD.';
+  const draft = one(source);
+  assert.equal(draft.sourceText, source);
+  assert.equal(draft.amountVnd, 2180000);
+  assert.ok(draft.note.includes('1.980.000đ'));
+  assert.equal(one('Ngọc lấy son 1,5tr; cọc 0,2tr.').amountVnd, 1500000);
+  assert.equal(one('Ngọc lấy son 1,5tr, thêm túi chưa rõ giá, cọc 200k.').amountVnd, null);
 });
 console.log('\n' + checks + ' parser checks passed.');
