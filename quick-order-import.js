@@ -99,9 +99,10 @@
     draft.originalItem = original;
     return draft;
   }
+  function canLearnAlias(draft) { return !draft.issues.some(i => ['unparsed_text', 'multiple_money', 'missing_item', 'calculated_total'].includes(i.code)); }
   function rememberAlias(draft) {
     const from = String(draft.originalItem || '').trim(), to = String(draft.item || '').trim();
-    if (!from || !to || from.length > 160 || to.length > 200 || aliasKey(from) === aliasKey(to) || locked() || !selectable(draft)) return;
+    if (!canLearnAlias(draft) || !from || !to || from.length > 160 || to.length > 200 || aliasKey(from) === aliasKey(to) || locked() || !selectable(draft)) return;
     if (!confirm('Ghi nhớ cách viết tắt sản phẩm?\n' + from + ' → ' + to + '\nChỉ áp dụng khi tên sản phẩm khớp hoàn toàn.')) return;
     const rows = readAliases().filter(r => aliasKey(r.from) !== aliasKey(from));
     if (!writeAliases([{from, to}, ...rows])) { message('Không thể ghi nhớ trên trình duyệt này.', true); return; }
@@ -257,7 +258,7 @@
     card.querySelector('.qo-preview-price').textContent = Number.isSafeInteger(draft.amountVnd) && draft.amountVnd >= 0 ? money(draft.amountVnd) : 'Thiếu giá';
     const remember = card.querySelector('[data-qo-remember]');
     const from = String(draft.originalItem || '').trim(), to = String(draft.item || '').trim();
-    remember.hidden = draft.saved || !from || !to || from.length > 160 || to.length > 200 || aliasKey(from) === aliasKey(to) || readAliases().some(r => aliasKey(r.from) === aliasKey(from) && r.to === to);
+    remember.hidden = draft.saved || !canLearnAlias(draft) || !from || !to || from.length > 160 || to.length > 200 || aliasKey(from) === aliasKey(to) || readAliases().some(r => aliasKey(r.from) === aliasKey(from) && r.to === to);
     remember.disabled = locked() || !eligible;
     const info = card.querySelector('.qo-alias-info'); info.textContent = draft.aliasApplied ? 'Đã áp dụng cách viết tắt: ' + draft.aliasApplied : ''; info.hidden = !info.textContent;
     const problems = card.querySelector('[data-qo-issues]');
@@ -339,7 +340,22 @@
       sourceInput.value = text; updateCount(); sourceInput.focus();
     } catch { sourceInput.focus(); message('Chạm giữ trong ô nhập và chọn Dán, hoặc dùng Ctrl/Cmd + V.'); }
   });
+  function verifyAICalculation(draft) {
+    // AI may separate a complex paragraph into individual orders. Recalculate
+    // only if that exact excerpt independently matches the strict local grammar.
+    if (!draft.aiAssisted || draft.amountVnd !== null) return draft;
+    try {
+      const rows = parser.parse(draft.sourceText).drafts;
+      const local = rows.length === 1 && rows[0];
+      if (!local || !local.issues.some(i => i.code === 'calculated_total') ||
+          aliasKey(local.name) !== aliasKey(draft.name) || !Number.isSafeInteger(local.amountVnd)) return draft;
+      return {...draft, item:local.item, amountVnd:local.amountVnd, candidateAmountVnd:local.amountVnd,
+        priceBasis:'total', note:[local.note, draft.note].filter(Boolean).join('\n'),
+        issues:[...draft.issues, ...local.issues]};
+    } catch { return draft; }
+  }
   function prepareDraft(draft) {
+    draft = verifyAICalculation(draft);
     const next = applyAlias({ ...draft, id: crypto.randomUUID(), importId: crypto.randomUUID(), commissionVnd: 0, saved: false, reviewed: false, issues: [...(draft.issues || [])] });
     const currentOrders = typeof orders !== 'undefined' && (isDemo() || canSave()) ? orders : [];
     if (currentOrders.some(order => normalizeText(order.name) === normalizeText(next.name) && normalizeText(order.item) === normalizeText(next.item) && Math.round(order.price * 1000) === next.amountVnd)) {
