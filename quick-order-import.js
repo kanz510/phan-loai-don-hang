@@ -9,8 +9,6 @@
 
   const payments = ['Chưa rõ', 'CK', 'COD', 'Tiền mặt', 'Chưa thanh toán'];
   const deliveries = ['Chưa rõ', 'Đã giao', 'Chưa giao', 'Đã hủy'];
-  const fieldIssues = new Set(['missing_name', 'missing_item', 'missing_price',
-    'invalid_amount', 'invalid_payment', 'invalid_delivery', 'invalid_commission']);
   const money = value => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(value);
   const normalizeText = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().trim().replace(/\s+/g, ' ');
   const state = { drafts: [], source: '', filter: 'all', saving: false, scanning: false, active: false, cards: new Map(), scanEpoch: 0, controller: null, pendingSave: null, recoveredUser: null };
@@ -46,6 +44,8 @@
     if (savedNote(draft).length > 2000) issues.push({ code: 'invalid_note', message: 'Ghi chú tối đa 2.000 ký tự. Hãy rút gọn trước khi thêm.' });
     return issues;
   }
+  // Structural warnings remain visible until the batch is confirmed; invalid fields still block saving.
+  function selectable(draft) { return !draft.saved && !issuesFor({ ...draft, reviewed: true }).length; }
   function isDemo() { return window.QuickOrderDemo?.isDemo === true && typeof cloud !== 'undefined' && cloud?.isDemo === true; }
   function canSave() { return isDemo() || (typeof cloud !== 'undefined' && typeof cloud?.importOrders === 'function' && typeof authorized !== 'undefined' && authorized && typeof dataLoaded !== 'undefined' && dataLoaded); }
   function currentUser() { return typeof activeUser !== 'undefined' ? activeUser?.id || null : null; }
@@ -165,9 +165,6 @@
       draftField(draft, 'note', 'Ghi chú'));
     card.append(fields);
     const problems = element('ul', 'qo-issues'); problems.dataset.qoIssues = ''; card.append(problems);
-    const review = element('label', 'qo-review-ack'); review.dataset.qoReviewWrap = '';
-    const ack = element('input'); ack.type = 'checkbox'; ack.dataset.qoReview = draft.id;
-    review.append(ack, element('span', '', 'Tôi đã đối chiếu nội dung gốc và kiểm tra đơn này.')); card.append(review);
     const source = element('details', 'qo-source'); source.append(element('summary', '', 'Xem nội dung gốc'), element('pre', '', draft.sourceText)); card.append(source);
     state.cards.set(draft.id, card);
     return card;
@@ -176,17 +173,14 @@
   function updateCard(draft) {
     const card = state.cards.get(draft.id); if (!card) return;
     const issues = issuesFor(draft), valid = !issues.length;
-    if (!valid || draft.saved) draft.selected = false;
-    const checkbox = card.querySelector('[data-qo-select]'); checkbox.checked = !!draft.selected; checkbox.disabled = !valid || !!draft.saved || locked();
+    const eligible = selectable(draft);
+    if (!eligible) draft.selected = false;
+    const checkbox = card.querySelector('[data-qo-select]'); checkbox.checked = !!draft.selected; checkbox.disabled = !eligible || locked();
     const badge = card.querySelector('[data-qo-badge]');
     badge.textContent = draft.saved ? (isDemo() ? 'Đã thêm vào demo' : 'Đã thêm') : valid ? 'Đủ thông tin' : 'Cần xem lại';
     card.classList.toggle('needs-review', !valid && !draft.saved); card.classList.toggle('is-saved', !!draft.saved);
     const problems = card.querySelector('[data-qo-issues]');
     problems.replaceChildren(...issues.map(issue => element('li', '', issue.message))); problems.hidden = valid || !!draft.saved;
-    const hasStructuralIssues = (draft.issues || []).some(issue => !fieldIssues.has(issue.code));
-    const review = card.querySelector('[data-qo-review-wrap]'); review.hidden = !hasStructuralIssues || !!draft.saved;
-    review.querySelector('input').checked = !!draft.reviewed;
-    review.querySelector('input').disabled = !!draft.saved || locked();
     card.querySelector('fieldset').disabled = !!draft.saved || locked();
     for (const control of card.querySelectorAll('[data-qo-field]')) {
       const key = control.dataset.qoField;
@@ -200,7 +194,8 @@
   function updateSummary() {
     const pending = state.drafts.filter(draft => !draft.saved);
     const ready = pending.filter(draft => !issuesFor(draft).length);
-    const selected = ready.filter(draft => draft.selected);
+    const eligible = pending.filter(selectable);
+    const selected = eligible.filter(draft => draft.selected);
     const changed = state.drafts.length && sourceInput.value !== state.source;
     byId('quickOrderSummary').replaceChildren(
       element('span', 'qo-summary-total', state.drafts.length + ' đơn tìm thấy'),
@@ -218,8 +213,8 @@
       const link = element('a', '', 'Đối chiếu danh sách ở tab mới');
       link.href = 'orders.html'; link.target = '_blank'; link.rel = 'noopener'; saveHint.append(link);
     }
-    byId('quickOrderSelect').textContent = ready.length && ready.every(draft => draft.selected) ? 'Bỏ chọn tất cả' : 'Chọn đơn hợp lệ';
-    byId('quickOrderSelect').disabled = locked() || !ready.length;
+    byId('quickOrderSelect').textContent = eligible.length && eligible.every(draft => draft.selected) ? 'Bỏ chọn tất cả' : 'Chọn đơn hợp lệ';
+    byId('quickOrderSelect').disabled = locked() || !eligible.length;
     byId('quickOrderScan').disabled = locked() || !sourceInput.value.trim();
     byId('quickOrderScan').textContent = state.scanning ? 'Em Kem đang hỗ trợ…' : '✦ Quét danh sách';
     for (const id of ['quickOrderPaste', 'quickOrderNew']) byId(id).disabled = locked();
@@ -267,7 +262,7 @@
     if (currentOrders.some(order => normalizeText(order.name) === normalizeText(next.name) && normalizeText(order.item) === normalizeText(next.item) && Math.round(order.price * 1000) === next.amountVnd)) {
       next.issues.push({ code: 'existing_duplicate', message: 'Đã có đơn cùng khách, sản phẩm và số tiền trong danh sách. Hãy kiểm tra trước khi thêm lại.' });
     }
-    next.selected = !issuesFor(next).length;
+    next.selected = selectable(next) && !next.issues.some(issue => ['existing_duplicate', 'possible_duplicate'].includes(issue.code));
     return next;
   }
   async function askAI(segments, signal, identity, epoch) {
@@ -321,21 +316,19 @@
   view.addEventListener('input', event => {
     const control = event.target.closest('[data-qo-field]'); if (!control || locked()) return;
     const draft = state.drafts.find(row => row.id === control.dataset.qoDraft); if (!draft || draft.saved) return;
-    const wasValid = !issuesFor(draft).length, key = control.dataset.qoField;
+    const wasValid = selectable(draft), key = control.dataset.qoField;
     if (key === 'amountVnd') {
       draft.amountVnd = amountValue(control.value); draft.candidateAmountVnd = draft.amountVnd;
       draft.priceBasis = draft.amountVnd === null ? 'missing' : 'total';
     } else if (key === 'commissionVnd') draft.commissionVnd = amountValue(control.value) ?? 0;
     else draft[key] = control.value;
-    if (!wasValid && !issuesFor(draft).length) draft.selected = true;
+    if (!wasValid && selectable(draft) && !draft.issues.some(issue => ['existing_duplicate', 'possible_duplicate'].includes(issue.code))) draft.selected = true;
     updateCard(draft); updateSummary();
   });
   view.addEventListener('change', event => {
     if (locked()) return;
     const select = event.target.closest('[data-qo-select]');
-    if (select) { const draft = state.drafts.find(row => row.id === select.dataset.qoSelect); if (draft && !issuesFor(draft).length && !draft.saved) draft.selected = select.checked; updateSummary(); }
-    const review = event.target.closest('[data-qo-review]');
-    if (review) { const draft = state.drafts.find(row => row.id === review.dataset.qoReview); if (draft) { draft.reviewed = review.checked; draft.selected = !issuesFor(draft).length; updateCard(draft); updateSummary(); } }
+    if (select) { const draft = state.drafts.find(row => row.id === select.dataset.qoSelect); if (draft && selectable(draft)) draft.selected = select.checked; updateSummary(); }
   });
   view.addEventListener('click', event => {
     const filter = event.target.closest('[data-qo-filter]');
@@ -343,7 +336,7 @@
   });
   byId('quickOrderSelect').addEventListener('click', () => {
     if (locked()) return;
-    const ready = state.drafts.filter(draft => !draft.saved && !issuesFor(draft).length);
+    const ready = state.drafts.filter(selectable);
     const selected = !ready.every(draft => draft.selected);
     for (const draft of ready) { draft.selected = selected; updateCard(draft); }
     updateSummary();
@@ -356,9 +349,13 @@
   saveButton.addEventListener('click', async () => {
     if (state.saving || state.scanning || !canSave() || sourceInput.value !== state.source || (typeof busy !== 'undefined' && busy)) return;
     const identity = currentUser(), auth = sessionEpoch(), epoch = state.scanEpoch;
-    const selected = state.pendingSave ? state.drafts.filter(draft => state.pendingSave.rows.some(row => row.importId === draft.importId)) : state.drafts.filter(draft => draft.selected && !draft.saved && !issuesFor(draft).length);
+    const selected = state.pendingSave ? state.drafts.filter(draft => state.pendingSave.rows.some(row => row.importId === draft.importId)) : state.drafts.filter(draft => draft.selected && selectable(draft));
     if (!selected.length) return;
     if (!state.pendingSave) {
+      const total = money(selected.reduce((sum, draft) => sum + draft.amountVnd, 0));
+      const reviewCount = selected.filter(draft => issuesFor(draft).length).length;
+      const warning = reviewCount ? '\nCó ' + reviewCount + ' đơn được đánh dấu cần xem lại, bao gồm cảnh báo AI hoặc trùng lặp nếu có.' : '';
+      if (!confirm('Xác nhận đã đọc và kiểm tra ' + selected.length + ' đơn đã chọn, tổng ' + total + '?' + warning + '\nBấm OK để thêm đơn.')) return;
       state.pendingSave = { rows: flow.snapshotRows(selected), userId: identity, uncertain: false, createdAt: new Date().toISOString() };
       try { persistPending(); }
       catch { state.pendingSave = null; message('Chưa chuẩn bị được bản lưu chống trùng trên trình duyệt. Hãy cho phép lưu dữ liệu trang rồi thử lại; chưa có đơn nào được gửi.', true); renderCards(); return; }
