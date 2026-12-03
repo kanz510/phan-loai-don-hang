@@ -21,12 +21,12 @@ function boot({ storage = new Map(), fetchAI, importRows, demo = false } = {}) {
     get() { return this.querySelector('option[selected]')?.value || this.firstElementChild?.value || ''; },
     set(value) { for (const option of this.querySelectorAll('option')) { if (option.value === value) option.setAttribute('selected', ''); else option.removeAttribute('selected'); } }
   });
-  const calls = { ai: [], saves: [] };
+  const calls = { ai: [], saves: [], confirms: [] };
   const ctx = {
     window, document, location: { search: '' }, navigator: {}, crypto: { randomUUID },
     Option: function (text, value) { const option = document.createElement('option'); option.textContent = text; option.value = value; return option; },
     URLSearchParams, Intl, Date, AbortController, DOMException, setTimeout, clearTimeout,
-    confirm: () => true, authorized: true, dataLoaded: true, activeUser: { id: 'account-one' }, authEpoch: 1,
+    confirm: prompt => { calls.confirms.push(prompt); return true; }, authorized: true, dataLoaded: true, activeUser: { id: 'account-one' }, authEpoch: 1,
     busy: false, orders: [], SUPABASE_URL: 'https://example.test', SUPABASE_ANON_KEY: 'public',
     sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     refreshOrders: async () => {},
@@ -77,18 +77,19 @@ Diệu Linh ( Fb Lingg Dieu )\t- Son Dior 009 fullbox 550k ( SHIP COD - ĐÃ Đ�
   assert.equal(app.storage.size, 0);
 });
 
-test('automatic AI receives only the failed paragraph and needs review before that draft is selectable', async () => {
+test('automatic AI receives only the failed paragraph and is confirmed once with the batch', async () => {
   const app = boot({ fetchAI: aiResponse });
   app.paste('Lan\tSon Dior 340k\nHoa lấy kem 225k nha'); await flush();
   assert.equal(app.calls.ai.length, 1);
   assert.equal(app.calls.ai[0].body.action, 'parse_orders');
   assert.deepEqual(app.calls.ai[0].body.segments.map(segment => segment.sourceText), ['Hoa lấy kem 225k nha']);
   assert.equal(app.document.querySelectorAll('.qo-card').length, 2);
-  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1 đơn');
-  const review = app.document.querySelectorAll('[data-qo-review]')[1];
-  review.checked = true; review.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  assert.equal(app.document.querySelectorAll('[data-qo-review]').length, 0);
+  assert.equal(app.calls.confirms.length, 0);
   assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 2 đơn');
   app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.confirms.length, 1);
+  assert.match(app.calls.confirms[0], /Xác nhận đã đọc và kiểm tra 2 đơn/);
   assert.equal(app.calls.saves[0][1].name, 'Hoa');
   assert.equal(app.calls.saves[0][1].price, 225);
 });
@@ -201,4 +202,14 @@ test('demo UI stays entirely local and never calls the production save adapter o
  assert.equal(app.byId('quickOrderScan').disabled, true);
  assert.equal(app.byId('quickOrderSave').disabled, true);
  assert.equal(app.byId('quickOrderClear').disabled, true);
+ });
+
+ test('canceling batch confirmation never writes and missing prices stay unselectable', async () => {
+ const app = boot(); app.paste('Lan\tSon Dior 340k\nHoa\tKem'); await flush();
+ assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1 đơn');
+ app.ctx.confirm = prompt => { app.calls.confirms.push(prompt); return false; };
+ app.click('quickOrderSave'); await flush();
+ assert.equal(app.calls.confirms.length, 1);
+ assert.equal(app.calls.saves.length, 0);
+ assert.equal(app.byId('quickOrderSave').disabled, false);
  });
