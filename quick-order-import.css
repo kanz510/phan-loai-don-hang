@@ -122,3 +122,21 @@
   .qo-view .qo-text-button{font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){.qo-view *{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+/* Quick order V4: compact previews with opt-in details and account-local aliases. */
+.qo-card-heading{flex-wrap:wrap;gap:8px}
+.qo-card-heading .qo-choice{margin-right:auto}
+.qo-expand{font-size:12px!important;min-height:36px;padding:6px 9px!important;white-space:nowrap}
+.qo-card-preview{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 15px}
+.qo-preview-text{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.qo-preview-name{font-size:15px;color:#503c31}
+.qo-preview-item{font-size:13px;color:#80614e}
+.qo-preview-price{font-size:14px;color:#7d4f36;white-space:nowrap}
+.qo-detail[hidden],.qo-remember[hidden],.qo-alias-info[hidden]{display:none!important}
+.qo-detail{border-top:1px solid #f0e3d8}
+.qo-remember{margin:0 15px 12px;font-size:13px!important}
+.qo-alias-info{margin:0 15px 12px}
+.qo-aliases{margin-top:10px;color:#80614e;font-size:13px}
+.qo-aliases summary{cursor:pointer;padding:5px 0}
+.qo-alias-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #f0e3d8;overflow-wrap:anywhere}
+.qo-alias-row button{flex-shrink:0}
