@@ -1,0 +1,447 @@
+/* Local parsing first; optional AI assistance; reviewed, idempotent batch imports. */
+(() => {
+  'use strict';
+  const editor = document.getElementById('editor');
+  const manualForm = document.getElementById('orderForm');
+  const parser = window.QuickOrderParser;
+  const flow = window.QuickOrderFlow;
+  if (!editor || !manualForm || !parser || !flow || new URLSearchParams(location.search).has('id')) return;
+
+  const sample = `Bảo Ngọc\t- Kem dưỡng EM 30ml 225K ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Trúc ( Thread naautuu_nt )\t- Son Dior 029 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Phuong Thao IG\t- Son Dior 029 fullbox + túi 590k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Đoàn Lâm Anh ( Thread lamanhdoan )\t- Son dior 024 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Diệu Linh ( Fb Lingg Dieu )\t- Son Dior 009 fullbox 550k ( SHIP COD - ĐÃ ĐẶT HÀNG )`;
+  const payments = ['Chưa rõ', 'CK', 'COD', 'Tiền mặt', 'Chưa thanh toán'];
+  const deliveries = ['Chưa rõ', 'Đã giao', 'Chưa giao', 'Đã hủy'];
+  const fieldIssues = new Set(['missing_name', 'missing_item', 'missing_price',
+    'invalid_amount', 'invalid_payment', 'invalid_delivery', 'invalid_commission']);
+  const money = value => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(value);
+  const normalizeText = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().trim().replace(/\s+/g, ' ');
+  const state = { drafts: [], source: '', filter: 'all', saving: false, scanning: false, active: false, cards: new Map(), scanEpoch: 0, controller: null, pendingSave: null, recoveredUser: null };
+  const element = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  function amountInput(value) {
+    if (!Number.isSafeInteger(value) || value < 0) return '';
+    const amount = BigInt(value), decimals = String(amount % 1000n).padStart(3, '0').replace(/0+$/, '');
+    return String(amount / 1000n) + (decimals ? '.' + decimals : '');
+  }
+  function amountValue(value) {
+    const text = String(value).trim().replace(',', '.');
+    if (!text) return null;
+    if (!/^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(text)) return NaN;
+    const [whole, decimal = ''] = text.split('.');
+    const amount = BigInt(whole || '0') * 1000n + BigInt(decimal.padEnd(3, '0'));
+    return amount <= 9000000000000n ? Number(amount) : NaN;
+  }
+  function savedNote(draft) {
+    return (draft.note || '').trim();
+  }
+  function issuesFor(draft) {
+    const issues = parser.validateDraft(draft);
+    if (!Number.isSafeInteger(draft.commissionVnd) || draft.commissionVnd < 0 || draft.commissionVnd > 9000000000000) {
+      issues.push({ code: 'invalid_commission', message: 'Hoa hồng cần là số tiền hợp lệ, từ 0 trở lên.' });
+    }
+    if (draft.name.length > 200) issues.push({ code: 'missing_name', message: 'Tên khách tối đa 200 ký tự.' });
+    if (draft.item.length > 1000) issues.push({ code: 'missing_item', message: 'Tên hàng tối đa 1.000 ký tự.' });
+    if (savedNote(draft).length > 2000) issues.push({ code: 'invalid_note', message: 'Ghi chú tối đa 2.000 ký tự. Hãy rút gọn trước khi thêm.' });
+    return issues;
+  }
+  function isDemo() { return window.QuickOrderDemo?.isDemo === true && typeof cloud !== 'undefined' && cloud?.isDemo === true; }
+  function canSave() { return isDemo() || (typeof cloud !== 'undefined' && typeof cloud?.importOrders === 'function' && typeof authorized !== 'undefined' && authorized && typeof dataLoaded !== 'undefined' && dataLoaded); }
+  function currentUser() { return typeof activeUser !== 'undefined' ? activeUser?.id || null : null; }
+  function sessionEpoch() { return typeof authEpoch === 'undefined' ? 0 : authEpoch; }
+  function locked() { return state.saving || state.scanning || !!state.pendingSave; }
+  function recoveryKey(userId) { return 'kem-may.quick-order-pending.v1:' + userId; }
+  function clearRecovery(userId = currentUser()) {
+    if (!userId || isDemo()) return;
+    try { sessionStorage.removeItem(recoveryKey(userId)); } catch { /* The in-memory receipt still prevents repeat writes. */ }
+  }
+  function persistPending() {
+    if (isDemo() || !state.pendingSave) return;
+    sessionStorage.setItem(recoveryKey(state.pendingSave.userId), JSON.stringify({ version: 1,
+      userId: state.pendingSave.userId, source: state.source, drafts: state.drafts,
+      rows: state.pendingSave.rows }));
+  }
+  function hasPending() {
+    if (sourceInput.value.trim() && sourceInput.value !== state.source) return true;
+    return state.drafts.length ? state.drafts.some(draft => !draft.saved) : !!sourceInput.value.trim();
+  }
+
+  const mode = element('div', 'qo-mode');
+  mode.setAttribute('role', 'group');
+  mode.setAttribute('aria-label', 'Cách thêm đơn');
+  const manualButton = element('button', 'secondary qo-mode-button', 'Nhập từng đơn');
+  manualButton.id = 'quickOrderManual'; manualButton.type = 'button'; manualButton.setAttribute('aria-pressed', 'true');
+  const openButton = element('button', 'qo-mode-button', 'Thêm Đơn Nhanh');
+  openButton.id = 'quickOrderOpen'; openButton.type = 'button'; openButton.setAttribute('aria-pressed', 'false');
+  openButton.prepend(element('span', 'qo-sparkle', '✦'));
+  mode.append(manualButton, openButton);
+  manualForm.before(mode);
+
+  const view = element('section', 'qo-view');
+  view.id = 'quickOrderPanel'; view.hidden = true;
+  view.setAttribute('aria-label', 'Thêm đơn nhanh bằng văn bản');
+  // Static markup only. Every value from pasted input is inserted using textContent/value.
+  view.innerHTML = `
+    <div class="qo-intro">
+      <img src="assets/em-kem-poodle.webp" alt="" width="72" height="76">
+      <div><span class="qo-kicker">EM KEM GIÚP MAY</span><h4>Dán một lần, thêm nhiều đơn.</h4><p>Kem tách tên khách, hàng mua và số tiền. May xem lại rồi thêm nhé.</p></div>
+    </div>
+    <div class="qo-paste">
+      <div class="qo-label-line"><label for="quickOrderText">Danh sách đơn của bạn</label><button type="button" class="secondary qo-text-button" id="quickOrderSample">Dùng ví dụ</button></div>
+      <textarea id="quickOrderText" rows="8" spellcheck="false" placeholder="Bảo Ngọc&#9;- Kem dưỡng EM 30ml 225K ( SHIP COD - ĐÃ ĐẶT HÀNG )&#10;Trúc ( Thread naautuu_nt )&#9;- Son Dior 029 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )" aria-describedby="quickOrderHint quickOrderCount"></textarea>
+      <div class="qo-input-meta"><span id="quickOrderHint">Dán từng dòng như ghi chú của bạn. Nội dung trong ngoặc tự chuyển vào Ghi chú.</span><span id="quickOrderCount">0 / 20.000</span></div>
+      <div class="qo-paste-actions"><button type="button" class="secondary" id="quickOrderPaste">Dán từ bộ nhớ</button><button type="button" id="quickOrderScan"><span aria-hidden="true">✦</span> Quét danh sách</button></div>
+      <p class="qo-subtle">Tối đa 100 đơn mỗi lượt. Số tiền thiếu hoặc chưa rõ sẽ được đánh dấu.</p>
+    </div>
+    <p class="qo-message" id="quickOrderMessage" role="status" aria-live="polite" hidden></p>
+    <div class="qo-success" id="quickOrderSuccess" role="status" aria-live="polite" hidden></div>
+    <section class="qo-results" id="quickOrderResults" aria-labelledby="quickOrderResultsTitle" hidden>
+      <div class="qo-results-head"><div><span class="qo-kicker">KIỂM TRA TRƯỚC KHI THÊM</span><h4 id="quickOrderResultsTitle" tabindex="-1">Đơn đã quét</h4></div><button type="button" class="secondary qo-text-button" id="quickOrderNew">Nhập đợt mới</button></div>
+      <div class="qo-summary" id="quickOrderSummary" aria-live="polite"></div>
+      <div class="qo-results-tools"><div class="qo-filters" role="group" aria-label="Lọc đơn nháp"><button type="button" class="secondary" data-qo-filter="all" aria-pressed="true">Tất cả</button><button type="button" class="secondary" data-qo-filter="review" aria-pressed="false">Cần xem lại</button></div><button type="button" class="secondary qo-text-button" id="quickOrderSelect">Chọn đơn hợp lệ</button></div>
+      <div class="qo-cards" id="quickOrderCards"></div>
+      <div class="qo-savebar"><div><span id="quickOrderSelected">Chưa chọn đơn</span><strong id="quickOrderTotal">0 ₫</strong></div><button type="button" id="quickOrderSave" disabled>Thêm đơn</button><p id="quickOrderSaveHint"></p></div>
+    </section>`;
+  manualForm.after(view);
+  const byId = id => document.getElementById(id);
+  const sourceInput = byId('quickOrderText');
+  const cards = byId('quickOrderCards');
+  const saveButton = byId('quickOrderSave');
+  const initialTitle = byId('formTitle')?.textContent;
+  const initialMode = byId('formMode')?.textContent;
+  function message(text, error = false) {
+    const node = byId('quickOrderMessage');
+    node.textContent = text; node.hidden = !text; node.classList.toggle('is-error', error);
+  }
+  function switchMode(quick) {
+    if (locked()) return;
+    state.active = quick;
+    manualForm.hidden = quick; view.hidden = !quick;
+    mode.classList.toggle('is-quick', quick);
+    editor.classList.toggle('has-quick-order', quick);
+    openButton.setAttribute('aria-pressed', String(quick));
+    manualButton.setAttribute('aria-pressed', String(!quick));
+    if (byId('formTitle')) byId('formTitle').textContent = quick ? 'Thêm Đơn Nhanh' : initialTitle;
+    if (byId('formMode')) byId('formMode').textContent = quick ? (isDemo() ? 'Bản demo' : 'Nhập nhiều đơn') : initialMode;
+    if (byId('dialogNotice')) byId('dialogNotice').hidden = true;
+    if (quick && !state.drafts.length) sourceInput.focus({ preventScroll: true });
+  }
+  openButton.addEventListener('click', () => switchMode(true));
+  manualButton.addEventListener('click', () => switchMode(false));
+
+  function draftField(draft, key, label, type = 'text', options = null) {
+    const wrap = element('div', 'qo-field' + (['name', 'item', 'note'].includes(key) ? ' qo-wide' : ''));
+    const id = 'qo-' + draft.id + '-' + key;
+    const title = element('label', '', label); title.htmlFor = id;
+    const input = element(options ? 'select' : key === 'note' ? 'textarea' : 'input');
+    input.id = id; input.dataset.qoField = key; input.dataset.qoDraft = draft.id;
+    if (options) for (const option of options) input.append(new Option(option, option));
+    else if (key !== 'note') input.type = type;
+    if (key === 'name') input.maxLength = 200;
+    if (key === 'item') input.maxLength = 1000;
+    if (key === 'note') { input.maxLength = 2000; input.rows = 2; }
+    if (key === 'amountVnd' || key === 'commissionVnd') {
+      input.type = 'text'; input.inputMode = 'decimal'; input.placeholder = key === 'amountVnd' ? 'Nhập số tiền' : '0';
+      input.value = amountInput(draft[key]);
+    } else input.value = draft[key] ?? '';
+    wrap.append(title, input);
+    if (key === 'amountVnd') { const hint = element('small', 'qo-subtle', '340 = 340.000 ₫ · Thành tiền cả đơn'); hint.id = id + '-hint'; input.setAttribute('aria-describedby', hint.id); wrap.append(hint); }
+    return wrap;
+  }
+
+  function makeCard(draft, index) {
+    const card = element('article', 'qo-card'); card.dataset.qoCard = draft.id;
+    const heading = element('div', 'qo-card-heading');
+    const choiceLabel = element('label', 'qo-choice');
+    const checkbox = element('input'); checkbox.type = 'checkbox'; checkbox.dataset.qoSelect = draft.id;
+    checkbox.setAttribute('aria-label', 'Chọn đơn ' + (index + 1) + ' của ' + (draft.name || 'khách chưa rõ'));
+    choiceLabel.append(checkbox, element('span', '', 'Đơn ' + String(index + 1).padStart(2, '0')));
+    const badge = element('span', 'qo-badge'); badge.dataset.qoBadge = '';
+    heading.append(choiceLabel, badge); card.append(heading);
+    const fields = element('fieldset', 'qo-fields'); fields.disabled = !!draft.saved;
+    fields.append(draftField(draft, 'name', 'Tên khách'), draftField(draft, 'item', 'Hàng mua'),
+      draftField(draft, 'amountVnd', 'Thành tiền · nghìn đồng'), draftField(draft, 'commissionVnd', 'Hoa hồng · nghìn đồng'),
+      draftField(draft, 'pay', 'Thanh toán', 'text', payments), draftField(draft, 'del', 'Giao hàng', 'text', deliveries),
+      draftField(draft, 'note', 'Ghi chú'));
+    card.append(fields);
+    const problems = element('ul', 'qo-issues'); problems.dataset.qoIssues = ''; card.append(problems);
+    const review = element('label', 'qo-review-ack'); review.dataset.qoReviewWrap = '';
+    const ack = element('input'); ack.type = 'checkbox'; ack.dataset.qoReview = draft.id;
+    review.append(ack, element('span', '', 'Tôi đã đối chiếu nội dung gốc và kiểm tra đơn này.')); card.append(review);
+    const source = element('details', 'qo-source'); source.append(element('summary', '', 'Xem nội dung gốc'), element('pre', '', draft.sourceText)); card.append(source);
+    state.cards.set(draft.id, card);
+    return card;
+  }
+
+  function updateCard(draft) {
+    const card = state.cards.get(draft.id); if (!card) return;
+    const issues = issuesFor(draft), valid = !issues.length;
+    if (!valid || draft.saved) draft.selected = false;
+    const checkbox = card.querySelector('[data-qo-select]'); checkbox.checked = !!draft.selected; checkbox.disabled = !valid || !!draft.saved || locked();
+    const badge = card.querySelector('[data-qo-badge]');
+    badge.textContent = draft.saved ? (isDemo() ? 'Đã thêm vào demo' : 'Đã thêm') : valid ? 'Đủ thông tin' : 'Cần xem lại';
+    card.classList.toggle('needs-review', !valid && !draft.saved); card.classList.toggle('is-saved', !!draft.saved);
+    const problems = card.querySelector('[data-qo-issues]');
+    problems.replaceChildren(...issues.map(issue => element('li', '', issue.message))); problems.hidden = valid || !!draft.saved;
+    const hasStructuralIssues = (draft.issues || []).some(issue => !fieldIssues.has(issue.code));
+    const review = card.querySelector('[data-qo-review-wrap]'); review.hidden = !hasStructuralIssues || !!draft.saved;
+    review.querySelector('input').checked = !!draft.reviewed;
+    review.querySelector('input').disabled = !!draft.saved || locked();
+    card.querySelector('fieldset').disabled = !!draft.saved || locked();
+    for (const control of card.querySelectorAll('[data-qo-field]')) {
+      const key = control.dataset.qoField;
+      const invalid = issues.some(issue => (key === 'amountVnd' && ['missing_price', 'invalid_amount'].includes(issue.code)) ||
+        (key === 'name' && issue.code === 'missing_name') || (key === 'item' && issue.code === 'missing_item') ||
+        (key === 'note' && issue.code === 'invalid_note') || (key === 'commissionVnd' && issue.code === 'invalid_commission'));
+      control.setAttribute('aria-invalid', String(invalid));
+    }
+  }
+
+  function updateSummary() {
+    const pending = state.drafts.filter(draft => !draft.saved);
+    const ready = pending.filter(draft => !issuesFor(draft).length);
+    const selected = ready.filter(draft => draft.selected);
+    const changed = state.drafts.length && sourceInput.value !== state.source;
+    byId('quickOrderSummary').replaceChildren(
+      element('span', 'qo-summary-total', state.drafts.length + ' đơn tìm thấy'),
+      element('span', 'qo-summary-ready', ready.length + ' đủ thông tin'),
+      element('span', 'qo-summary-review', (pending.length - ready.length) + ' cần xem lại')
+    );
+    byId('quickOrderSelected').textContent = 'Đã chọn ' + selected.length + ' đơn';
+    byId('quickOrderTotal').textContent = money(selected.reduce((sum, draft) => sum + draft.amountVnd, 0));
+    saveButton.textContent = state.saving ? 'Đang thêm…' : state.pendingSave ? 'Kiểm tra và thử lưu lại' : 'Thêm ' + selected.length + ' đơn' + (isDemo() ? ' vào demo' : '');
+    saveButton.disabled = state.saving || state.scanning || (!selected.length && !state.pendingSave) || !!changed || !canSave();
+    const saveHint = byId('quickOrderSaveHint');
+    saveHint.textContent = isDemo() ? 'Đơn chỉ lưu trong bản demo trên trình duyệt này.' : 'Chỉ các đơn đã chọn mới được thêm vào danh sách chung.';
+    if (state.pendingSave && !isDemo()) {
+      saveHint.textContent = 'Đợt này đang chờ xác nhận. ';
+      const link = element('a', '', 'Đối chiếu danh sách ở tab mới');
+      link.href = 'orders.html'; link.target = '_blank'; link.rel = 'noopener'; saveHint.append(link);
+    }
+    byId('quickOrderSelect').textContent = ready.length && ready.every(draft => draft.selected) ? 'Bỏ chọn tất cả' : 'Chọn đơn hợp lệ';
+    byId('quickOrderSelect').disabled = locked() || !ready.length;
+    byId('quickOrderScan').disabled = locked() || !sourceInput.value.trim();
+    byId('quickOrderScan').textContent = state.scanning ? 'Em Kem đang hỗ trợ…' : '✦ Quét danh sách';
+    for (const id of ['quickOrderSample', 'quickOrderPaste', 'quickOrderNew']) byId(id).disabled = locked();
+    manualButton.disabled = openButton.disabled = locked();
+    sourceInput.disabled = locked();
+    view.setAttribute('aria-busy', String(state.scanning || state.saving));
+    if (changed) message('Nội dung đã thay đổi. Bấm Quét danh sách để cập nhật các đơn.', false);
+  }
+  function renderCards() {
+    state.cards.clear(); cards.replaceChildren();
+    state.drafts.forEach((draft, index) => {
+      if (state.filter === 'review' && (draft.saved || !issuesFor(draft).length)) return;
+      cards.append(makeCard(draft, index)); updateCard(draft);
+    });
+    if (!cards.children.length) cards.append(element('p', 'qo-empty', 'Không còn đơn nào cần xem lại.'));
+    updateSummary();
+  }
+  function updateCount() {
+    const count = sourceInput.value.length;
+    byId('quickOrderCount').textContent = count.toLocaleString('vi-VN') + ' / 20.000';
+    byId('quickOrderCount').classList.toggle('is-over', count > 20000);
+    updateSummary();
+  }
+  sourceInput.addEventListener('input', updateCount);
+  byId('quickOrderSample').addEventListener('click', () => {
+    if (locked()) return;
+    if (sourceInput.value.trim() && sourceInput.value !== sample && !confirm('Thay nội dung đang nhập bằng danh sách ví dụ?')) return;
+    sourceInput.value = sample; updateCount(); sourceInput.focus(); message('Đã điền 5 đơn ví dụ. Bấm Quét danh sách để thử.');
+  });
+  byId('quickOrderPaste').addEventListener('click', async () => {
+    if (locked()) return;
+    const epoch = state.scanEpoch, identity = currentUser();
+    try {
+      if (!navigator.clipboard?.readText) throw new Error('clipboard unavailable');
+      const text = await navigator.clipboard.readText();
+      if (locked() || epoch !== state.scanEpoch || identity !== currentUser()) return;
+      if (!text.trim()) { message('Bộ nhớ đang trống. Hãy sao chép danh sách đơn trước.'); return; }
+      if (sourceInput.value.trim() && !confirm('Thay nội dung đang nhập bằng văn bản vừa sao chép?')) return;
+      sourceInput.value = text; updateCount(); sourceInput.focus();
+    } catch { sourceInput.focus(); message('Chạm giữ trong ô nhập và chọn Dán, hoặc dùng Ctrl/Cmd + V.'); }
+  });
+  function prepareDraft(draft) {
+    const next = { ...draft, id: crypto.randomUUID(), importId: crypto.randomUUID(), commissionVnd: 0, saved: false, reviewed: false, issues: [...(draft.issues || [])] };
+    const currentOrders = typeof orders !== 'undefined' && (isDemo() || canSave()) ? orders : [];
+    if (currentOrders.some(order => normalizeText(order.name) === normalizeText(next.name) && normalizeText(order.item) === normalizeText(next.item) && Math.round(order.price * 1000) === next.amountVnd)) {
+      next.issues.push({ code: 'existing_duplicate', message: 'Đã có đơn cùng khách, sản phẩm và số tiền trong danh sách. Hãy kiểm tra trước khi thêm lại.' });
+    }
+    next.selected = !issuesFor(next).length;
+    return next;
+  }
+  async function askAI(segments, signal, identity, epoch) {
+    const { data, error } = await cloud.client.auth.getSession();
+    if (error || !data.session || data.session.user?.id !== identity) throw new Error('Phiên đăng nhập đã thay đổi. Hãy đăng nhập lại để Em Kem hỗ trợ.');
+    if (epoch !== state.scanEpoch || signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+    const response = await fetch(SUPABASE_URL + '/functions/v1/order-chat', {
+      method: 'POST', headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + data.session.access_token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'parse_orders', segments }), signal
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(response.status === 404 ? 'Em Kem chưa hỗ trợ quét tự động trên máy chủ.' : payload?.error || 'Chưa kết nối được Em Kem.');
+    return payload;
+  }
+  byId('quickOrderScan').addEventListener('click', async () => {
+    if (locked()) return;
+    if (state.drafts.some(draft => !draft.saved) && !confirm('Quét lại sẽ thay danh sách đơn nháp và các chỉnh sửa bên dưới. Tiếp tục?')) return;
+    const epoch = ++state.scanEpoch, identity = currentUser(), auth = sessionEpoch();
+    let timer;
+    try {
+      const result = parser.parse(sourceInput.value);
+      state.drafts = result.drafts.map(prepareDraft);
+      state.source = sourceInput.value; state.filter = 'all';
+      for (const filter of view.querySelectorAll('[data-qo-filter]')) filter.setAttribute('aria-pressed', String(filter.dataset.qoFilter === 'all'));
+      byId('quickOrderResults').hidden = false; byId('quickOrderSuccess').hidden = true;
+      const warnings = (result.warnings || []).map(warning => typeof warning === 'string' ? warning : warning.message).filter(Boolean);
+      message(warnings.join(' ')); renderCards();
+      byId('quickOrderResultsTitle').focus({ preventScroll: true });
+      byId('quickOrderResultsTitle').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      const plan = flow.aiCandidates(state.drafts);
+      if (isDemo() || !plan.segments.length) return;
+      if (!canSave()) { message('Đã quét trên thiết bị. Hãy đăng nhập để Em Kem hỗ trợ phần chưa rõ.'); return; }
+      state.scanning = true; state.controller = new AbortController();
+      const controller = state.controller;
+      timer = setTimeout(() => controller.abort(), 45000);
+      message('Đã giữ các đơn đọc được. Em Kem đang hỗ trợ ' + plan.segments.length + ' đoạn chưa rõ…'); renderCards();
+      const payload = await askAI(plan.segments, controller.signal, identity, epoch);
+      if (epoch !== state.scanEpoch || auth !== sessionEpoch() || identity !== currentUser()) return;
+      const merged = flow.mergeAI(state.drafts, plan.segments, payload);
+      state.drafts = merged.drafts.map(draft => draft.importId ? draft : prepareDraft(draft));
+      const detail = merged.replaced ? 'Em Kem đã hỗ trợ ' + merged.replaced + ' đoạn. Kiểm tra các đơn được đánh dấu trước khi thêm.' : 'Em Kem chưa tách chắc chắn phần còn lại. Bạn có thể sửa trực tiếp các ô bên dưới.';
+      message(detail + (plan.skipped ? ' Còn ' + plan.skipped + ' đoạn chưa rõ; mỗi lượt Em Kem hỗ trợ tối đa 20 đoạn.' : ''));
+    } catch (error) {
+      if (epoch !== state.scanEpoch || auth !== sessionEpoch() || identity !== currentUser()) return;
+      message(state.scanning ? (error.name === 'AbortError' ? 'Em Kem phản hồi chậm.' : (error.message || 'Em Kem chưa hỗ trợ được.')) + ' Các đơn đã quét vẫn được giữ; bạn có thể sửa phần cần xem lại.' : error.message || 'Chưa đọc được danh sách. Hãy kiểm tra lại nội dung.', true);
+    } finally {
+      clearTimeout(timer);
+      if (epoch === state.scanEpoch) { state.scanning = false; state.controller = null; renderCards(); }
+    }
+  });
+  view.addEventListener('input', event => {
+    const control = event.target.closest('[data-qo-field]'); if (!control || locked()) return;
+    const draft = state.drafts.find(row => row.id === control.dataset.qoDraft); if (!draft || draft.saved) return;
+    const wasValid = !issuesFor(draft).length, key = control.dataset.qoField;
+    if (key === 'amountVnd') {
+      draft.amountVnd = amountValue(control.value); draft.candidateAmountVnd = draft.amountVnd;
+      draft.priceBasis = draft.amountVnd === null ? 'missing' : 'total';
+    } else if (key === 'commissionVnd') draft.commissionVnd = amountValue(control.value) ?? 0;
+    else draft[key] = control.value;
+    if (!wasValid && !issuesFor(draft).length) draft.selected = true;
+    updateCard(draft); updateSummary();
+  });
+  view.addEventListener('change', event => {
+    if (locked()) return;
+    const select = event.target.closest('[data-qo-select]');
+    if (select) { const draft = state.drafts.find(row => row.id === select.dataset.qoSelect); if (draft && !issuesFor(draft).length && !draft.saved) draft.selected = select.checked; updateSummary(); }
+    const review = event.target.closest('[data-qo-review]');
+    if (review) { const draft = state.drafts.find(row => row.id === review.dataset.qoReview); if (draft) { draft.reviewed = review.checked; draft.selected = !issuesFor(draft).length; updateCard(draft); updateSummary(); } }
+  });
+  view.addEventListener('click', event => {
+    const filter = event.target.closest('[data-qo-filter]');
+    if (filter) { state.filter = filter.dataset.qoFilter; for (const button of view.querySelectorAll('[data-qo-filter]')) button.setAttribute('aria-pressed', String(button === filter)); renderCards(); }
+  });
+  byId('quickOrderSelect').addEventListener('click', () => {
+    if (locked()) return;
+    const ready = state.drafts.filter(draft => !draft.saved && !issuesFor(draft).length);
+    const selected = !ready.every(draft => draft.selected);
+    for (const draft of ready) { draft.selected = selected; updateCard(draft); }
+    updateSummary();
+  });
+  byId('quickOrderNew').addEventListener('click', () => {
+    if (locked() || (hasPending() && !confirm('Bỏ các đơn chưa thêm để nhập đợt mới?'))) return;
+    state.drafts = []; state.source = ''; sourceInput.value = ''; state.cards.clear(); cards.replaceChildren();
+    byId('quickOrderResults').hidden = true; byId('quickOrderSuccess').hidden = true; message(''); updateCount(); sourceInput.focus();
+  });
+  saveButton.addEventListener('click', async () => {
+    if (state.saving || state.scanning || !canSave() || sourceInput.value !== state.source || (typeof busy !== 'undefined' && busy)) return;
+    const identity = currentUser(), auth = sessionEpoch(), epoch = state.scanEpoch;
+    const selected = state.pendingSave ? state.drafts.filter(draft => state.pendingSave.rows.some(row => row.importId === draft.importId)) : state.drafts.filter(draft => draft.selected && !draft.saved && !issuesFor(draft).length);
+    if (!selected.length) return;
+    if (!state.pendingSave) {
+      state.pendingSave = { rows: flow.snapshotRows(selected), userId: identity, uncertain: false, createdAt: new Date().toISOString() };
+      try { persistPending(); }
+      catch { state.pendingSave = null; message('Chưa chuẩn bị được bản lưu chống trùng trên trình duyệt. Hãy cho phép lưu dữ liệu trang rồi thử lại; chưa có đơn nào được gửi.', true); renderCards(); return; }
+    }
+    const snapshot = state.pendingSave;
+    state.saving = true; message(''); renderCards();
+    if (typeof setBusy === 'function') setBusy(true);
+    try {
+      if (isDemo()) {
+        await window.QuickOrderDemo.importOrders(snapshot.rows.map(row => ({ ...row, id: row.importId, version: 1, createdAt: snapshot.createdAt })));
+      } else {
+        const saved = await cloud.importOrders(snapshot.rows);
+        if (!flow.receiptMatches(snapshot.rows, saved)) throw new Error('Máy chủ chưa trả đủ xác nhận lưu đơn.');
+      }
+      if (epoch !== state.scanEpoch || auth !== sessionEpoch() || identity !== currentUser()) return;
+      clearRecovery(identity); state.pendingSave = null;
+      for (const draft of selected) { draft.saved = true; draft.selected = false; }
+      const success = byId('quickOrderSuccess'); success.replaceChildren(
+        element('strong', '', 'Đã thêm ' + selected.length + ' đơn' + (isDemo() ? ' vào bản demo.' : ' vào danh sách.')),
+        element('span', '', 'Tổng giá trị ' + money(selected.reduce((sum, draft) => sum + draft.amountVnd, 0)) + '.')
+      );
+      const link = element('a', '', 'Xem danh sách đơn'); link.href = 'orders.html'; success.append(link); success.hidden = false;
+      if (typeof refreshOrders === 'function') await refreshOrders({ silent: true });
+      success.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } catch (error) {
+      if (epoch !== state.scanEpoch || auth !== sessionEpoch() || identity !== currentUser()) return;
+      if (!isDemo() && flow.keepSnapshot(error, snapshot.uncertain)) {
+        snapshot.uncertain = true;
+        message('Chưa xác nhận được kết quả lưu. ' + (error.message || '') + ' Nội dung đợt này được giữ nguyên. Bấm “Kiểm tra và thử lưu lại”; đơn đã nhận sẽ không được tạo thêm lần nữa.', true);
+      } else {
+        state.pendingSave = null; clearRecovery(identity);
+        message('Chưa thêm được đơn. ' + (error.message || 'Hãy thử lại. Nội dung vẫn được giữ.'), true);
+      }
+    } finally {
+      if (epoch === state.scanEpoch && auth === sessionEpoch()) {
+        state.saving = false;
+        if (typeof setBusy === 'function') setBusy(false);
+        renderCards();
+      }
+    }
+  });
+  function reset() {
+    state.scanEpoch++; state.controller?.abort(); state.controller = null;
+    state.scanning = state.saving = false; state.pendingSave = null;
+    state.drafts = []; state.source = ''; state.filter = 'all'; sourceInput.value = '';
+    state.cards.clear(); cards.replaceChildren();
+    byId('quickOrderResults').hidden = true; byId('quickOrderSuccess').hidden = true;
+    message(''); switchMode(false); updateCount();
+  }
+  function syncSession() {
+    const identity = currentUser();
+    if (!isDemo() && canSave() && identity && state.recoveredUser !== identity) {
+      state.recoveredUser = identity;
+      let raw;
+      try { raw = sessionStorage.getItem(recoveryKey(identity)); } catch { /* Checked again before any write. */ }
+      if (raw) {
+        let saved;
+        try { if (raw.length <= 1000000) saved = JSON.parse(raw); } catch { /* Preserve unreadable recovery data. */ }
+        if (flow.validRecovery(saved, identity)) {
+          state.drafts = saved.drafts; state.source = saved.source; sourceInput.value = saved.source;
+          switchMode(true);
+          state.pendingSave = { rows: saved.rows, userId: identity, uncertain: true };
+          byId('quickOrderResults').hidden = false;
+          message('Đã khôi phục đợt chưa có xác nhận lưu. Bấm “Kiểm tra và thử lưu lại” để đối chiếu với máy chủ; các đơn đã nhận sẽ không bị tạo trùng.');
+          renderCards(); updateCount();
+        } else {
+          message('Có đợt nhập trước chưa đọc lại được. Hãy đối chiếu danh sách đơn trước khi nhập lại cùng nội dung.', true);
+        }
+      }
+    }
+    updateSummary();
+  }
+  window.quickOrderState = Object.freeze({ hasPending, isBusy: locked,
+    isWorking: () => state.saving || state.scanning, hasPendingSave: () => !!state.pendingSave, reset,
+    resetForSession() { reset(); state.recoveredUser = null; }, syncSession });
+  window.addEventListener('beforeunload', event => {
+    if (locked() || hasPending()) { event.preventDefault(); event.returnValue = ''; }
+  });
+  updateCount(); syncSession();
+})();

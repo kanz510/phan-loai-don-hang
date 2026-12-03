@@ -10,10 +10,10 @@
  const button=document.createElement('button');button.type='button';button.textContent='Cập nhật ngay';
  button.style.cssText='background:#d5edda;color:#245c41;border:1px solid #add4b7;min-height:40px;padding:8px 12px';
  banner.append(message,button);document.body.append(banner);
- const blocked=()=>formChanged||document.body.dataset.busy==='true'||!!document.querySelector('.may-chat-wait')||Array.from(document.querySelectorAll('.may-chat-form input')).some(input=>input.value.trim());
+ const blocked=()=>formChanged||window.quickOrderState?.hasPending()||window.quickOrderState?.isBusy()||document.body.dataset.busy==='true'||!!document.querySelector('.may-chat-wait')||Array.from(document.querySelectorAll('.may-chat-form input')).some(input=>input.value.trim());
  function applyUpdate(manual=false){
-  if(!pending||document.body.dataset.busy==='true'||document.querySelector('.may-chat-wait'))return;
-  if(formChanged&&!confirm('Bạn đang nhập thông tin. Tải bản mới sẽ bỏ phần chưa lưu. Cập nhật ngay?'))return;
+  if(!pending||window.quickOrderState?.isBusy()||document.body.dataset.busy==='true'||document.querySelector('.may-chat-wait'))return;
+  if((formChanged||window.quickOrderState?.hasPending())&&!confirm('Bạn đang nhập thông tin. Tải bản mới sẽ bỏ phần chưa lưu. Cập nhật ngay?'))return;
   const target=new URL(location.href);target.searchParams.set('_app',pending);
   // A failed/stale CDN response must not cause a reload loop.
   try{const key='kem-may-update-attempt:'+location.pathname;const pair=current+'>'+pending;if(!manual&&sessionStorage.getItem(key)===pair)return;sessionStorage.setItem(key,pair);}catch{}

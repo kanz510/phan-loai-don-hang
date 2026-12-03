@@ -15,6 +15,35 @@ window.createOrdersCloud = function (url, publicKey) {
     else row.commission_amount=commission;
     return row;
   };
+  const importFailure = (message, safeToEdit = false, code = '') => Object.assign(new Error(message), {safeToEdit, code});
+  const importUuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  function importRow(order) {
+    const commission = order?.commission ?? 0, note = order?.note ?? '';
+    if (!order || !importUuid(order.importId) || typeof order.name !== 'string' || !order.name.trim() || order.name.trim().length > 200 ||
+        typeof order.item !== 'string' || !order.item.trim() || order.item.trim().length > 1000 ||
+        typeof order.price !== 'number' || !Number.isFinite(order.price) || order.price < 0 || order.price > 9000000000 || Math.round(order.price * 1000) / 1000 !== order.price ||
+        !Number.isSafeInteger(commission) || commission < 0 || commission > 9000000000000 ||
+        !['Chưa rõ','CK','COD','Tiền mặt','Chưa thanh toán'].includes(order.pay) || !['Chưa rõ','Đã giao','Chưa giao','Đã hủy'].includes(order.del) ||
+        typeof note !== 'string' || note.trim().length > 2000) {
+      throw importFailure('Đơn chưa hợp lệ. Hãy kiểm tra tên khách, sản phẩm, số tiền, hoa hồng và trạng thái.', true, 'IMPORT_INVALID');
+    }
+    if (commissionAvailable === false && commission !== 0) throw importFailure(commissionError().message, true, 'IMPORT_COMMISSION');
+    return {import_id:order.importId.toLowerCase(),customer_name:order.name.trim(),item:order.item.trim(),amount_k:order.price,commission_amount:commission,payment_method:order.pay,delivery_status:order.del,note:note.trim()};
+  }
+  function importError(error) {
+    const code = String(error?.code || '');
+    if (['PGRST202','42883'].includes(code) && /import_orders/i.test(error?.message || '')) {
+      return importFailure('Chưa bật Thêm Đơn Nhanh trên máy chủ. Chủ cửa hàng cần chạy tệp supabase-quick-order-import.sql trong Supabase. Nội dung nhập vẫn được giữ.', true, code);
+    }
+    if (schemaError(error)) return importFailure(commissionError().message, true, code);
+    if (code === 'P0002') return importFailure('Một đơn trong lượt này đã được lưu với nội dung khác. Giữ nguyên bản nháp và đối chiếu danh sách trước khi nhập lại.', false, code);
+    // Only a definite rejection proves THIS attempt did not commit. Once a previous
+    // attempt lost its response, callers must retain that snapshot until replay succeeds.
+    const definite = /^(?:22|23|28|42|44)[0-9A-Z]{3}$/.test(code) || code === 'P0001' ||
+      ['PGRST100','PGRST102','PGRST202','PGRST204','PGRST301','PGRST302'].includes(code);
+    return importFailure(definite ? (error?.message || 'Máy chủ đã từ chối lượt thêm đơn. Nội dung vẫn được giữ.') :
+      'Chưa xác nhận được kết quả lưu. Giữ nguyên các đơn và bấm Thử lại; hệ thống sẽ kiểm tra lượt đã lưu để tránh thêm trùng.', definite, code);
+  }
   function check(result) { if (result.error) {if(schemaError(result.error))throw commissionError();throw result.error;} return result.data; }
   return {
     client,
@@ -41,6 +70,39 @@ window.createOrdersCloud = function (url, publicKey) {
       return rows;
     },
     async insert(order) { return toApp(check(await client.from('orders').insert(toRow(order)).select(columns()).single())); },
+    async importOrders(orders) {
+      if (!Array.isArray(orders) || orders.length < 1 || orders.length > 100) throw importFailure('Mỗi lượt cần từ 1 đến 100 đơn.', true, 'IMPORT_INVALID');
+      const rows = orders.map(importRow);
+      if (new Set(rows.map(row => row.import_id)).size !== rows.length) throw importFailure('Mã đơn nháp bị trùng. Hãy quét lại danh sách trước khi thêm.', true, 'IMPORT_INVALID');
+      let result, timer;
+      const controller = new AbortController();
+      try {
+        let request = client.rpc('import_orders', {p_orders:rows});
+        if (typeof request?.abortSignal === 'function') request = request.abortSignal(controller.signal);
+        // A timeout is an unknown outcome: the transaction may already have
+        // committed. Keep the exact UUIDs/payload and reconcile through replay.
+        result = await Promise.race([Promise.resolve(request),new Promise((_,reject) => {
+          timer = setTimeout(() => {controller.abort();reject(importFailure('Hết thời gian chờ xác nhận lưu.',false,'IMPORT_TIMEOUT'));},25000);
+        })]);
+      }
+      catch (error) { throw importError(error); }
+      finally {clearTimeout(timer);}
+      if (result?.error) throw importError(result.error);
+      const data = result?.data;
+      const invalid = () => importFailure('Máy chủ chưa trả đủ kết quả lưu. Giữ nguyên các đơn và bấm Thử lại để đối chiếu, tránh thêm trùng.', false, 'IMPORT_UNCONFIRMED');
+      if (!Array.isArray(data) || data.length !== rows.length) throw invalid();
+      const expected = new Map(rows.map(row => [row.import_id,row])), saved = new Map(), ids = new Set();
+      for (const row of data) {
+        const source = row && expected.get(row.import_id);
+        if (!source || saved.has(row.import_id) || !Number.isSafeInteger(row.id) || row.id < 1 || ids.has(row.id) ||
+            !Number.isSafeInteger(row.version) || row.version < 1 || typeof row.created_at !== 'string' || !Number.isFinite(Date.parse(row.created_at)) ||
+            ['customer_name','item','payment_method','delivery_status','note'].some(key => row[key] !== source[key]) ||
+            !['string','number'].includes(typeof row.amount_k) || row.amount_k === '' || Number(row.amount_k) !== source.amount_k ||
+            !['string','number'].includes(typeof row.commission_amount) || row.commission_amount === '' || Number(row.commission_amount) !== source.commission_amount) throw invalid();
+        saved.set(row.import_id, {...toApp(row),importId:row.import_id}); ids.add(row.id);
+      }
+      return rows.map(row => saved.get(row.import_id));
+    },
     async update(order, version) { const data=check(await client.from('orders').update(toRow(order)).eq('id',order.id).eq('version',version).select(columns())); if(data.length!==1)throw new Error('Đơn đã được người khác sửa hoặc xóa. Nội dung nhập vẫn được giữ; hãy tải lại danh sách và mở lại đơn để đối chiếu.'); return toApp(data[0]); },
     async remove(order) { const data=check(await client.from('orders').delete().eq('id',order.id).eq('version',order.version).select('id')); if(data.length!==1)throw new Error('Đơn đã thay đổi hoặc bị xóa. Hãy tải lại danh sách trước khi thử lại.'); },
   };

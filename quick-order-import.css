@@ -1,0 +1,124 @@
+/* Scoped additions for the quick-order demo; the existing manual form is retained. */
+.qo-mode,.qo-view{--qo-border:#ead5c9;--qo-muted:#765d52;--qo-green:#315f4d;--qo-peach:#ffebe2;--qo-panel:#fffdfb;color:#593e36}
+.qo-view [hidden],.qo-view[hidden],.editor #orderForm[hidden]{display:none!important}
+.qo-mode{display:flex;gap:8px;padding:17px 22px 0;align-items:center}
+.qo-mode .qo-mode-button{min-height:46px;flex:1;font-size:14px;border:1px solid #e7cbbc;box-shadow:none;background:#fffaf6;color:#765447}
+.qo-mode .qo-mode-button[aria-pressed=true]{background:#ffdfd4;color:#593e36;border-color:#d99b89;font-weight:750;box-shadow:inset 0 0 0 1px #d99b8930}
+.qo-mode #quickOrderOpen{gap:7px}
+.qo-mode #quickOrderOpen[aria-pressed=true]{background:#f28076;border-color:#e0776d;color:#48281f}
+.qo-sparkle{font-size:20px;line-height:1}
+.qo-view{padding:22px;font-size:16px;line-height:1.5;background:var(--qo-panel)}
+.qo-view button,.qo-view input,.qo-view select,.qo-view textarea{font-family:inherit;font-size:16px}
+.qo-view button{min-height:44px;padding:10px 14px;border-radius:12px;font-weight:650;line-height:1.35;box-shadow:none}
+.qo-view button:disabled{opacity:.5;cursor:not-allowed}
+.qo-view a{color:#315f4d;text-underline-offset:3px}
+.qo-view :focus-visible,.qo-mode :focus-visible{outline:3px solid #315f4d;outline-offset:3px}
+.qo-intro{display:flex;align-items:center;gap:15px;margin:0 0 22px;padding:17px 18px;background:#fff1e7;border:1px solid #f0d7c8;border-radius:17px}
+.qo-intro img{width:62px;height:72px;object-fit:contain;flex-shrink:0}
+.qo-kicker{display:block;font-size:11px;font-weight:800;letter-spacing:.12em;color:#936250;line-height:1.4;margin-bottom:6px}
+.qo-intro h4{font-size:21px;font-weight:750;letter-spacing:-.5px;line-height:1.3;margin:0 0 7px}
+.qo-intro p{font-size:14px;color:#765447;margin:0;line-height:1.6}
+.qo-label-line,.qo-input-meta,.qo-paste-actions,.qo-results-head,.qo-results-tools,.qo-card-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.qo-label-line{margin-bottom:10px}
+.qo-label-line>label,.qo-field>label{font-size:14px;font-weight:700;color:#65483c}
+.qo-view .qo-text-button{border:0;background:transparent!important;color:#8c4c39!important;font-size:14px;padding:7px 2px;min-height:40px;box-shadow:none;text-decoration:underline;text-underline-offset:4px;white-space:nowrap}
+.qo-paste textarea{display:block;width:100%;resize:vertical;min-height:235px;max-height:65dvh;line-height:1.7;border:1px solid #dcbdae;border-radius:14px;padding:16px;background:#fff;color:#593e36;box-shadow:0 2px 6px #67463504;box-sizing:border-box}
+.qo-paste textarea::placeholder{color:#92796d;opacity:1}
+.qo-input-meta{align-items:flex-start;margin:9px 0 16px;font-size:12px;color:var(--qo-muted);line-height:1.6}
+#quickOrderHint{max-width:75%}
+#quickOrderCount{white-space:nowrap;font-variant-numeric:tabular-nums}
+#quickOrderCount.is-over{color:#9d3838;font-weight:700}
+.qo-paste-actions{gap:10px}
+.qo-paste-actions button{flex:1;min-height:47px}
+.qo-view #quickOrderScan{background:#f28076;color:#48281f;border-color:#ef8b7d}
+.qo-subtle{font-size:12px;color:var(--qo-muted);line-height:1.5;margin:10px 0 0}
+.qo-field .qo-subtle{margin:0;display:block}
+.qo-message{padding:13px 15px;border-radius:12px;background:#f2f5ed;color:#416247;margin:20px 0 0;font-size:14px;border:1px solid #dce6d7}
+.qo-message.is-error{color:#8b3c31;border-color:#edc0b2;background:#fff0e9}
+.qo-results{margin-top:30px;padding-top:25px;border-top:1px solid var(--qo-border)}
+.qo-results-head{align-items:flex-start;margin-bottom:15px}
+.qo-results-head h4{font-size:23px;letter-spacing:-.5px;line-height:1.3;margin:0;font-weight:750;scroll-margin-top:90px}
+.qo-results-head .qo-kicker{font-size:10px}
+.qo-summary{display:flex;flex-wrap:wrap;gap:7px;font-size:13px;margin-bottom:17px}
+.qo-summary>span{padding:6px 10px;border-radius:7px;line-height:1.3;font-weight:600}
+.qo-summary-total{background:#f4eae3;color:#6c5043}
+.qo-summary-ready{background:#e9f3ec;color:#315f4d}
+.qo-summary-review{background:#fff0d9;color:#875628}
+.qo-results-tools{margin-bottom:15px;gap:10px}
+.qo-filters{display:flex;gap:6px}
+.qo-view .qo-filters button{font-size:13px;min-height:40px;padding:8px 11px;border-color:var(--qo-border);background:#fff;color:var(--qo-muted)}
+.qo-view .qo-filters button[aria-pressed=true]{background:#65483c;border-color:#65483c;color:#fff}
+.qo-cards{display:grid;gap:16px}
+.qo-card{border:1px solid #decfc4;border-radius:17px;background:#fff;overflow:hidden;box-shadow:0 3px 12px #764b3705}
+.qo-card.needs-review{border-color:#ddb586}
+.qo-card-heading{padding:13px 15px;background:#fff8f2;border-bottom:1px solid #f0e3d8}
+.qo-card.needs-review .qo-card-heading{background:#fff3de;border-bottom-color:#f0dcc0}
+.qo-choice{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:750;cursor:pointer;min-height:28px;color:#65483c}
+.qo-view input[type=checkbox]{display:inline-block;appearance:auto;width:20px;height:20px;min-height:20px;padding:0;border-radius:5px;accent-color:#4c7860;flex-shrink:0;cursor:pointer;margin:0}
+.qo-badge{font-size:12px;font-weight:650;color:#315f4d;border-radius:6px;padding:4px 7px;background:#e8f3eb;white-space:nowrap}
+.needs-review .qo-badge{background:#ffdfb1;color:#7d4f22}
+.qo-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 13px;margin:0;padding:17px 15px;border:0;min-width:0}
+.qo-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.qo-wide{grid-column:1/-1}
+.qo-field input,.qo-field select,.qo-field textarea{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:44px;border:1px solid #dfccbf;border-radius:9px;background:#fffdfb;color:#593e36;padding:10px 11px;line-height:1.4}
+.qo-field input[aria-invalid=true]{border-color:#c68b53;background:#fffcf5}
+.qo-field select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%23765d52' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:30px}
+.qo-field textarea{resize:vertical;min-height:65px}
+.qo-field:nth-of-type(5),.qo-field:nth-of-type(6){min-width:0}
+.qo-source>summary{font-size:13px;color:#80614e;cursor:pointer;min-height:25px;line-height:1.6}
+.qo-source{padding:0 15px 15px}
+.qo-source pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:13px;color:#75594b;background:#f9f4ef;border:1px solid #eddfd2;border-radius:9px;padding:12px;margin:10px 0 0;line-height:1.6}
+.qo-issues{font-size:13px;color:#8a552c;margin:0 15px 12px;padding:12px 12px 12px 29px;border-radius:9px;background:#fff6e8;line-height:1.6}
+.qo-issues li+li{margin-top:5px}
+.qo-review-ack{display:flex;align-items:flex-start;gap:9px;font-size:13px;color:#705341;padding:0 15px 15px;line-height:1.5;cursor:pointer}
+.qo-review-ack input{margin-top:2px!important}
+.qo-card.is-saved{border-color:#c6dccc;background:#fbfefb}
+.qo-card.is-saved .qo-card-heading{background:#edf6ee}
+.qo-card.is-saved fieldset{opacity:.7}
+.qo-empty{padding:28px;text-align:center;border:1px dashed #c7ddca;background:#f4faf3;border-radius:14px;color:#315f4d;font-size:14px}
+.qo-savebar{position:sticky;bottom:0;z-index:2;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center;background:#fffaf5f5;backdrop-filter:blur(8px);border:1px solid #e8c9b8;border-radius:14px;margin:22px -6px -6px;padding:14px;box-shadow:0 -4px 20px #593e360d}
+.qo-savebar>div{display:flex;flex-direction:column;gap:3px}
+.qo-savebar>div>span{font-size:12px;color:#765d52}
+.qo-savebar strong{font-size:22px;line-height:1.2;letter-spacing:-.5px;font-variant-numeric:tabular-nums;font-weight:750;color:#593e36}
+.qo-savebar button{font-size:14px;max-width:260px;min-height:47px;background:#f28076;color:#48281f}
+.qo-savebar p{grid-column:1/-1;font-size:11px;margin:0;color:#806353;text-align:center;line-height:1.4}
+.qo-success{display:flex;flex-direction:column;gap:6px;background:#edf6ee;border:1px solid #c2dac4;border-radius:13px;padding:17px;margin:22px 0 0;color:#315f4d;font-size:14px;scroll-margin-top:80px}
+.qo-success strong{font-size:17px}
+.qo-success a{font-weight:750;align-self:flex-start;padding:4px 0}
+.editor-page.has-quick-order{overflow:visible}
+.has-quick-order>.panel-head{border-bottom:1px solid #e9cdbb;border-radius:22px 22px 0 0}
+.has-quick-order>.qo-view{border-radius:0 0 22px 22px}
+.order-sheet .has-quick-order>.panel-head{border-radius:0}
+.order-sheet .qo-savebar{bottom:calc(-1 * env(safe-area-inset-bottom));margin-bottom:0}
+@media(min-width:850px){body[data-page=order] .editor-page.has-quick-order{max-width:780px}.qo-paste textarea{min-height:250px}.qo-intro h4{font-size:24px}}
+@media(max-width:540px){
+  .qo-mode{padding:14px 16px 0;gap:7px}
+  .qo-mode .qo-mode-button{font-size:14px;padding:11px 7px;min-height:46px}
+  .qo-view{padding:17px 16px 20px}
+  .qo-intro{padding:13px 12px;gap:10px;margin-bottom:20px}
+  .qo-intro img{width:47px;height:62px}
+  .qo-intro h4{font-size:19px;letter-spacing:-.4px}
+  .qo-intro p{font-size:13px;line-height:1.6}
+  .qo-kicker{font-size:10px;margin-bottom:5px}
+  .qo-paste textarea{padding:13px;min-height:240px;font-size:16px}
+  .qo-input-meta{font-size:11px;gap:9px}
+  #quickOrderHint{max-width:70%}
+  .qo-paste-actions button{font-size:14px;padding:11px 8px}
+  .qo-summary{font-size:12px;gap:6px}
+  .qo-summary>span{padding:6px 8px}
+  .qo-results-head h4{font-size:21px}
+  .qo-results-head .qo-kicker{font-size:9px;letter-spacing:.08em}
+  .qo-results-tools{align-items:center;gap:5px;flex-wrap:wrap}
+  .qo-view .qo-results-tools .qo-text-button{font-size:12px}
+  .qo-fields{padding:14px 12px;gap:13px 10px}
+  .qo-field>label{font-size:13px}
+  .qo-field input,.qo-field select,.qo-field textarea{padding:10px;font-size:16px}
+  .qo-field select{padding-right:25px;background-position:right 9px center;font-size:14px}
+  .qo-card-heading{padding:12px}
+  .qo-field .qo-subtle{font-size:10px}
+  .qo-savebar{padding:12px 10px;gap:8px;bottom:0}
+  .qo-savebar button{font-size:13px;padding:11px 10px;max-width:190px}
+  .qo-savebar strong{font-size:20px}
+  .qo-view .qo-text-button{font-size:13px}
+}
+@media(prefers-reduced-motion:reduce){.qo-view *{scroll-behavior:auto!important;animation:none!important;transition:none!important}}

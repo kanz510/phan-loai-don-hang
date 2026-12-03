@@ -1,0 +1,379 @@
+/* Demo-only, deterministic text parser. No network, DOM or persistence access.
+ * Money in this API is whole VND; the existing app's order.price is VND / 1000.
+ * Structural issues require an explicit draft.reviewed=true acknowledgment.
+ * Required fields and an explicit per-item price still require a valid order total.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.QuickOrderParser = api;
+})(typeof window !== 'undefined' ? window : null, function () {
+  'use strict';
+
+  const MAX_TEXT_LENGTH = 20000;
+  const MAX_DRAFTS = 100;
+  const MAX_AMOUNT_VND = 9000000000000;
+  const PAY = ['Chưa rõ', 'CK', 'COD', 'Tiền mặt', 'Chưa thanh toán'];
+  const DEL = ['Chưa rõ', 'Đã giao', 'Chưa giao', 'Đã hủy'];
+  const FIELD_ISSUES = new Set([
+    'missing_name', 'missing_item', 'missing_price',
+    'invalid_amount', 'invalid_payment', 'invalid_delivery'
+  ]);
+  const fold = value => String(value || '').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
+    .toLowerCase().trim();
+  const issue = (code, message) => ({ code, message });
+  const clean = value => String(value || '').replace(/\u00a0/g, ' ').trim();
+
+  function extractParenthetical(value) {
+    const text = String(value || '');
+    const notes = [];
+    let outside = '', start = -1, depth = 0, unbalanced = false;
+    for (let index = 0; index < text.length; index++) {
+      const character = text[index];
+      if (character === '(') {
+        if (depth === 0) start = index;
+        depth++;
+      } else if (character === ')' && depth) {
+        depth--;
+        if (depth === 0) {
+          const note = clean(text.slice(start + 1, index)).replace(/\s+/g, ' ');
+          if (note) notes.push(note);
+          outside += ' ';
+        }
+      } else if (depth === 0) {
+        outside += character;
+        if (character === ')') unbalanced = true;
+      }
+    }
+    // Preserve an unfinished annotation instead of silently losing the text.
+    if (depth) { outside += text.slice(start); unbalanced = true; }
+    return { text: clean(outside).replace(/[ \t]{2,}/g, ' '), notes, unbalanced };
+  }
+
+  function stripProductMarker(value) {
+    // Only a leading list marker is removed; an internal hyphen is product data.
+    return clean(value).replace(/^(?:[-–—•●]+[ \t]+)+/, '').trim();
+  }
+
+  function appendNote(fields, text) {
+    const note = clean(text);
+    if (note) fields.note += (fields.note ? '\n' : '') + note;
+  }
+
+  function uniqueIssues(issues) {
+    return issues.filter((entry, index) => entry && entry.code &&
+      issues.findIndex(other => other && other.code === entry.code) === index);
+  }
+
+  function validateDraft(draft) {
+    if (!draft || typeof draft !== 'object') return [issue('missing_name', 'Vui lòng nhập tên khách.')];
+    const issues = draft.reviewed ? [] : (draft.issues || []).filter(entry => !FIELD_ISSUES.has(entry.code));
+    if (typeof draft.name !== 'string' || !draft.name.trim()) issues.push(issue('missing_name', 'Vui lòng nhập tên khách.'));
+    if (typeof draft.item !== 'string' || !draft.item.trim()) issues.push(issue('missing_item', 'Vui lòng nhập tên sản phẩm.'));
+    if (draft.priceBasis === 'unit') {
+      issues.push(issue('missing_price', 'Đoạn này ghi giá mỗi sản phẩm. Vui lòng nhập thành tiền cả đơn.'));
+    } else if (draft.amountVnd === null || draft.amountVnd === undefined || draft.amountVnd === '') {
+      issues.push(issue('missing_price', 'Chưa có thành tiền. Vui lòng bổ sung.'));
+    } else if (!Number.isSafeInteger(draft.amountVnd) || draft.amountVnd < 0 || draft.amountVnd > MAX_AMOUNT_VND) {
+      issues.push(issue('invalid_amount', 'Thành tiền phải là số nguyên VND từ 0 đến 9.000.000.000.000.'));
+    }
+    if (!PAY.includes(draft.pay)) issues.push(issue('invalid_payment', 'Vui lòng chọn phương thức thanh toán hợp lệ.'));
+    if (!DEL.includes(draft.del)) issues.push(issue('invalid_delivery', 'Vui lòng chọn trạng thái giao hàng hợp lệ.'));
+    return uniqueIssues(issues);
+  }
+
+  function decimalNumber(text, grouped = true) {
+    const value = String(text).replace(/\s/g, '');
+    if (grouped && /^-?\d{1,3}(?:[.,]\d{3})+$/.test(value)) return Number(value.replace(/[.,]/g, ''));
+    return Number(value.replace(',', '.'));
+  }
+
+  function scaleDecimal(text, multiplier) {
+    const parts = String(text).match(/^(-?)(\d+)(?:[.,](\d+))?$/);
+    if (!parts) return NaN;
+    const fraction = parts[3] || '';
+    const denominator = 10n ** BigInt(fraction.length);
+    const numerator = (BigInt(parts[2]) * denominator + BigInt(fraction || '0')) *
+      BigInt(multiplier) * (parts[1] ? -1n : 1n);
+    // Exact integer arithmetic avoids 1.001k becoming 1000.9999999999999 VND.
+    // Fractions smaller than a dong are invalid, never silently rounded away.
+    return numerator % denominator === 0n ? Number(numerator / denominator) : NaN;
+  }
+
+  function moneyValue(raw) {
+    const text = fold(raw);
+    const million = text.match(/^(-?\d+(?:[.,]\d+)?)\s*(?:trieu|tr)\s*(\d{1,3})?$/);
+    if (million) {
+      const base = scaleDecimal(million[1], 1000000);
+      const fraction = million[2] ? scaleDecimal('0.' + million[2], 1000000) : 0;
+      return base + (million[1].startsWith('-') ? -fraction : fraction);
+    }
+    const thousand = text.match(/^(-?\d+(?:[.,]\d+)?)\s*(?:k|nghin|ngan)$/);
+    if (thousand) return scaleDecimal(thousand[1], 1000);
+    return decimalNumber(text.replace(/(?:vnd|dong|d|₫)\s*$/, ''));
+  }
+
+  function findMoney(text, allowBare) {
+    // Units are mandatory in free text except explicitly grouped VND. This keeps
+    // color numbers, sizes, quantities, SPF values and phone numbers out of money.
+    const pattern = /-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr)\s*\d{1,3}(?!\d)|-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr|nghìn|nghin|ngàn|ngan|k)|-?(?:\d{1,3}(?:[., ]\d{3})+|\d+)\s*(?:đồng|dong|vnd|vnđ|₫|đ)|-?\d{1,3}(?:[.,]\d{3})+/giu;
+    const matches = [];
+    for (const match of String(text).matchAll(pattern)) {
+      const before = text.slice(0, match.index);
+      const after = text.slice(match.index + match[0].length);
+      // A decimal match inside an SKU, phone, size or longer number is invalid.
+      if (/[\p{L}\p{N}.,]$/u.test(before) || /^[\p{L}\p{N}]/u.test(after)) continue;
+      const digits = match[0].replace(/\D/g, '');
+      if (/^0\d{8,10}$/.test(digits) && !/(?:k|tr|đ|₫|vnd|ngh|ngà)/iu.test(match[0])) continue;
+      matches.push({ raw: match[0], index: match.index, length: match[0].length, amount: moneyValue(match[0]) });
+    }
+    const bare = clean(text).replace(/^(?:giá|đơn giá|tổng(?: tiền)?|thành tiền)\s*[:：]\s*/iu, '');
+    if (!matches.length && allowBare && /^-?\d+$/.test(bare)) {
+      matches.push({ raw: bare, index: String(text).indexOf(bare), length: bare.length, amount: Number(bare), bare: true });
+    }
+    return matches;
+  }
+
+  function getStatuses(text) {
+    const value = fold(text);
+    const pays = [];
+    const deliveries = [];
+    if (/\b(?:chua thanh toan|chua ck|chua chuyen khoan)\b/.test(value)) pays.push('Chưa thanh toán');
+    const paidText = value.replace(/\b(?:chua ck|chua chuyen khoan)\b/g, '');
+    if (/\bcod\b/.test(paidText)) pays.push('COD');
+    if (/\b(?:ck|chuyen khoan)\b/.test(paidText)) pays.push('CK');
+    if (/\btien mat\b/.test(paidText)) pays.push('Tiền mặt');
+    if (/\b(?:da huy|huy don)\b/.test(value)) deliveries.push('Đã hủy');
+    if (/\bda giao\b/.test(value)) deliveries.push('Đã giao');
+    if (/\b(?:chua giao|dang giao|cho giao|da dat hang)\b/.test(value)) deliveries.push('Chưa giao');
+    const distinctPays = [...new Set(pays)];
+    const distinctDeliveries = [...new Set(deliveries)];
+    const issues = [];
+    if (distinctPays.length > 1) issues.push(issue('conflicting_payment', 'Có nhiều cách thanh toán trong cùng đoạn. Hãy chọn lại và xác nhận đã kiểm tra.'));
+    if (distinctDeliveries.length > 1) issues.push(issue('conflicting_delivery', 'Có nhiều trạng thái giao hàng trong cùng đoạn. Hãy chọn lại và xác nhận đã kiểm tra.'));
+    return { pay: distinctPays.length === 1 ? distinctPays[0] : 'Chưa rõ',
+      del: distinctDeliveries.length === 1 ? distinctDeliveries[0] : 'Chưa rõ', issues };
+  }
+
+  function statusOnly(line) {
+    let value = fold(line);
+    if (!/\b(?:cod|ck|chuyen khoan|tien mat|thanh toan|giao|huy|dat hang)\b/.test(value)) return false;
+    value = value.replace(/\b(?:chua thanh toan|da thanh toan|chua chuyen khoan|da chuyen khoan|chuyen khoan|chua ck|da ck|tien mat|da dat hang|chua giao|dang giao|cho giao|da giao|da huy|huy don|ship cod|cod|ck|ship)\b/g, '');
+    return !value.replace(/[\s()[\]{}\-–—:;,/|.!]+/g, '');
+  }
+
+  function splitTrailingStatuses(item) {
+    // Only remove a suffix whose entire content is known status vocabulary.
+    // Product words elsewhere (e.g. a brand named CK) remain untouched.
+    const boundary = /\s+(?:[(\[]\s*)?(?:ship|cod|ck|đã|chưa|đang|chờ|tiền|hủy|da|chua|dang|cho|tien|huy)(?=\s|[)\]\-–—:;,.]|$)/giu;
+    for (const match of item.matchAll(boundary)) {
+      const suffix = item.slice(match.index).trim();
+      if (statusOnly(suffix)) return { item: item.slice(0, match.index).trim(), statuses: suffix };
+    }
+    return { item, statuses: '' };
+  }
+
+  function isUnitPrice(text, hint) {
+    const value = fold(text);
+    return hint === 'unit' || /(?:\/\s*(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai)\b)|\b(?:don gia|moi\s+(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai))\b/.test(value);
+  }
+
+  function removeMoney(text) {
+    let result = text;
+    const matches = findMoney(text, false);
+    for (let i = matches.length - 1; i >= 0; i--) {
+      const match = matches[i];
+      result = result.slice(0, match.index) + result.slice(match.index + match.length);
+    }
+    return result.replace(/\/\s*(?:cây|sp|sản phẩm|cái|chiếc|hộp|thỏi|món|bộ|lọ|tuýp|chai)\b/giu, '')
+      .replace(/(?:đơn giá|giá mỗi|tổng(?: tiền)?|thành tiền|cả đơn|cả\s+\d+)\s*[:=]?\s*$/iu, '')
+      .replace(/\s*[-–—:;,=]+\s*$/, '').replace(/\s{2,}/g, ' ').trim();
+  }
+
+  function headerField(cell) {
+    const value = fold(cell).replace(/\([^)]*\)/g, '').trim();
+    if (/^(?:ten khach(?: hang)?|khach(?: hang)?|nguoi mua|name|customer)$/.test(value)) return 'name';
+    if (/^(?:san pham|ten hang|hang|item|product)$/.test(value)) return 'item';
+    if (/^(?:gia|don gia|thanh tien|tong(?: tien)?|so tien|amount|price)$/.test(value)) return 'price';
+    if (/^(?:sl|so luong|quantity|qty)$/.test(value)) return 'quantity';
+    if (/^(?:thanh toan|phuong thuc(?: thanh toan)?|payment|pay)$/.test(value)) return 'pay';
+    if (/^(?:giao hang|trang thai(?: giao hang)?|delivery|del)$/.test(value)) return 'del';
+    if (/^(?:ghi chu|note)$/.test(value)) return 'note';
+    return null;
+  }
+
+  function splitCells(line) {
+    return line.includes('\t') ? line.split('\t').map(clean) : line.split('|').map(clean);
+  }
+
+  function parseRow(line, headers) {
+    const cells = splitCells(line);
+    const fields = { name: '', item: '', price: '', note: '', statuses: '', issues: [] };
+    if (headers) {
+      cells.forEach((cell, index) => {
+        const field = headers[index] && headers[index].field;
+        if (!cell) return;
+        if (field === 'pay' || field === 'del') fields.statuses += ' ' + cell;
+        else if (field === 'quantity') appendNote(fields, 'Số lượng: ' + cell);
+        else if (field === 'note') appendNote(fields, cell);
+        else if (field) fields[field] = cell;
+        else {
+          fields.note += (fields.note ? '\n' : '') + cell;
+          fields.issues.push(issue('extra_columns', 'Có cột chưa nhận diện; nội dung được giữ trong ghi chú. Hãy kiểm tra.'));
+        }
+      });
+      const priceHeader = headers.find(header => header.field === 'price');
+      if (priceHeader) {
+        if (/\bdon gia\b/.test(fold(priceHeader.label))) fields.priceHint = 'unit';
+        if (/\b(?:thanh tien|tong)\b/.test(fold(priceHeader.label))) fields.priceHint = 'total';
+        if (/\b(?:nghin|ngan)\b|\(k\)/.test(fold(priceHeader.label)) && /^\d+(?:[.,]\d+)?$/.test(fields.price)) fields.price += 'k';
+        else if ((/\b(?:vnd|dong)\b/.test(fold(priceHeader.label)) || /₫|(?:^|[\s(])đ(?:$|[\s)])/i.test(priceHeader.label)) && /^\d+$/.test(fields.price)) fields.price += 'đ';
+      }
+    } else {
+      fields.name = cells[0] || '';
+      fields.item = cells[1] || '';
+      fields.price = cells[2] || '';
+      fields.statuses = cells.slice(3).join(' ');
+      fields.note = cells.slice(3).filter(cell => cell && !statusOnly(cell)).join('\n');
+      if (cells.length > 5) fields.issues.push(issue('extra_columns', 'Có thêm cột chưa nhận diện. Hãy kiểm tra nội dung gốc.'));
+    }
+    return fields;
+  }
+
+  function parseBlock(lines) {
+    const fields = { name: '', item: '', price: '', note: '', statuses: '', issues: [] };
+    const ordinary = [];
+    for (const line of lines) {
+      const normalized = fold(line);
+      if (statusOnly(line)) { fields.statuses += ' ' + line; continue; }
+      const annotation = extractParenthetical(line);
+      if (annotation.notes.length && !annotation.text && !annotation.unbalanced) continue;
+      if (/^(?:(?:ten\s+)?khach(?:\s+hang)?|nguoi mua|ten)\s*[:：]/.test(normalized)) {
+        fields.name = clean(line.slice(line.search(/[:：]/) + 1)); continue;
+      }
+      if (/^(?:san pham|ten hang|hang)\s*[:：]/.test(normalized)) {
+        if (fields.item) fields.issues.push(issue('unparsed_text', 'Có nhiều dòng sản phẩm trong cùng đoạn. Hãy kiểm tra.'));
+        fields.item += (fields.item ? '; ' : '') + clean(line.slice(line.search(/[:：]/) + 1)); continue;
+      }
+      if (/^(?:sl|so luong)\s*[:：]/.test(normalized)) { appendNote(fields, line); continue; }
+      if (/^(?:gia|don gia|tong(?: tien)?|thanh tien)\s*[:：]/.test(normalized)) {
+        fields.price += (fields.price ? ' ' : '') + line;
+        continue;
+      }
+      if (/^(?:ghi chu|note|dia chi|dc|sdt|dien thoai|so dien thoai)\s*[:：]/.test(normalized)) {
+        fields.note += (fields.note ? '\n' : '') + line; continue;
+      }
+      ordinary.push(line);
+    }
+    if (!fields.name && ordinary.length >= 2) fields.name = ordinary.shift();
+    if (!fields.item && ordinary.length) fields.item = ordinary.shift();
+    if (ordinary.length) {
+      fields.note += (fields.note ? '\n' : '') + ordinary.join('\n');
+      fields.extraText = ordinary.join('\n');
+      fields.issues.push(issue('unparsed_text', 'Còn dòng chưa tách chắc chắn; đã giữ trong ghi chú. Hãy kiểm tra hoặc tách các đơn bằng dòng trống.'));
+    }
+    return fields;
+  }
+
+  function makeDraft(fields, sourceText, index) {
+    const annotations = extractParenthetical(sourceText);
+    const customer = extractParenthetical(fields.name);
+    const product = extractParenthetical(fields.item);
+    const price = extractParenthetical(fields.price);
+    const trailing = splitTrailingStatuses(stripProductMarker(product.text));
+    // Social account handles remain notes, even when a handle contains "ck".
+    const statusNotes = annotations.notes.filter(note => !/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(fold(note)));
+    const statuses = getStatuses(extractParenthetical(fields.statuses).text + ' ' + trailing.statuses + ' ' + statusNotes.join(' '));
+    const itemMoney = findMoney(trailing.item, false);
+    const priceMoney = findMoney(price.text, true);
+    const extraMoney = findMoney(extractParenthetical(fields.extraText).text, false);
+    const allMoney = itemMoney.concat(priceMoney, extraMoney);
+    const candidate = allMoney.length ? allMoney[0].amount : null;
+    const missingUnit = allMoney.length === 1 && allMoney[0].bare;
+    const basis = allMoney.length === 1 && !missingUnit ?
+      (isUnitPrice(trailing.item + ' ' + price.text, fields.priceHint) ? 'unit' : 'total') : 'missing';
+    const originalNote = extractParenthetical(fields.note).text;
+    const noteParts = annotations.notes.concat(originalNote && !/^(?:ghi chú|note)\s*[:：]\s*$/iu.test(originalNote) ? [originalNote] : []);
+    const draft = {
+      id: 'quick-draft-' + (index + 1), sourceText,
+      name: customer.text.replace(/^\d+[.)]\s+/, ''),
+      item: removeMoney(trailing.item),
+      amountVnd: allMoney.length === 1 && !missingUnit && basis === 'total' ? candidate : null,
+      candidateAmountVnd: candidate, priceBasis: basis,
+      pay: statuses.pay, del: statuses.del, note: noteParts.join('\n'),
+      issues: (fields.issues || []).concat(statuses.issues)
+    };
+    if (annotations.unbalanced) draft.issues.push(issue('unmatched_parentheses', 'Có dấu ngoặc chưa khép đúng; nội dung được giữ nguyên. Hãy kiểm tra tên, sản phẩm và ghi chú.'));
+    if (missingUnit) draft.issues.push(issue('ambiguous_money_unit', 'Số tiền chưa ghi đơn vị (đồng hay nghìn đồng). Hãy nhập đúng thành tiền và xác nhận đã kiểm tra.'));
+    if (allMoney.length > 1) draft.issues.push(issue('multiple_money', 'Có nhiều số tiền trong đoạn. Hãy nhập đúng thành tiền và xác nhận đã kiểm tra.'));
+    draft.issues = validateDraft(draft);
+    return draft;
+  }
+
+  function parse(input) {
+    if (typeof input !== 'string' || !input.trim()) throw new Error('Hãy dán danh sách đơn hàng trước khi quét.');
+    if (input.length > MAX_TEXT_LENGTH) throw new Error('Mỗi lượt tối đa 20.000 ký tự. Hãy chia danh sách thành các phần nhỏ hơn.');
+    const text = input.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
+    const drafts = [];
+    const warnings = [];
+    let block = [];
+    let blockSources = [];
+    let hasStatus = false;
+    let headers = null;
+    function add(fields, sourceText) {
+      if (drafts.length >= MAX_DRAFTS) throw new Error('Mỗi lượt tối đa 100 đơn. Hãy chia danh sách thành các phần nhỏ hơn.');
+      drafts.push(makeDraft(fields, sourceText, drafts.length));
+    }
+    function flush() {
+      if (block.length) add(parseBlock(block), blockSources.join('\n'));
+      block = [];
+      blockSources = [];
+      hasStatus = false;
+    }
+    for (const rawLine of text.split('\n')) {
+      // Leading tabs are empty table cells, not whitespace to discard.
+      const normalizedLine = rawLine.replace(/\u00a0/g, ' ');
+      const line = (normalizedLine.includes('\t') ? normalizedLine.replace(/^ +| +$/g, '') : clean(normalizedLine)).replace(/^[•●]\s*/, '');
+      if (!line.trim()) { flush(); continue; }
+      if (line.includes('\t') || line.includes('|')) {
+        flush();
+        const cells = splitCells(line);
+        const possibleHeaders = cells.map(label => ({ label, field: headerField(label) }));
+        const recognized = possibleHeaders.filter(header => header.field);
+        if (recognized.length >= 2 && recognized.some(header => header.field === 'name' || header.field === 'item')) {
+          headers = possibleHeaders;
+          continue;
+        }
+        add(parseRow(line, headers), rawLine);
+        continue;
+      }
+      const isStatus = statusOnly(line);
+      if ((!isStatus && hasStatus) || (/^(?:(?:ten\s+)?khach(?:\s+hang)?|nguoi mua)\s*[:：]/.test(fold(line)) && block.length)) flush();
+      block.push(line);
+      blockSources.push(rawLine);
+      if (isStatus) hasStatus = true;
+    }
+    flush();
+    if (!drafts.length) throw new Error('Chưa thấy dòng đơn hàng. Hãy dán tên khách, sản phẩm và giá.');
+    const keys = new Map();
+    drafts.forEach(draft => {
+      const key = fold(draft.sourceText).replace(/\s+/g, ' ');
+      if (!keys.has(key)) keys.set(key, []);
+      keys.get(key).push(draft);
+    });
+    keys.forEach(group => {
+      if (group.length < 2) return;
+      group.forEach(draft => {
+        draft.issues.push(issue('possible_duplicate', 'Đoạn này xuất hiện nhiều lần trong danh sách. Hãy kiểm tra trước khi thêm.'));
+        draft.issues = validateDraft(draft);
+      });
+    });
+    if (drafts.some(draft => draft.issues.some(entry => entry.code === 'unparsed_text'))) {
+      warnings.push('Một số dòng chưa tách được chắc chắn. Kiểm tra nội dung gốc; dùng dòng trống để phân cách từng đơn.');
+    }
+    return { drafts, warnings };
+  }
+
+  return Object.freeze({ parse, validateDraft, MAX_TEXT_LENGTH, MAX_DRAFTS });
+});
