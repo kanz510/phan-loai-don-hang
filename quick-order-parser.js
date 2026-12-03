@@ -241,6 +241,22 @@
     return fields;
   }
 
+  // Only split at a plausible customer + purchase verb outside annotations.
+  // An unclear suffix is left for AI rather than silently guessing.
+  function naturalOrder(line) {
+    if (statusOnly(line)) return null;
+    const outside = extractParenthetical(line).text;
+    const match = outside.match(/^([\p{L}\p{M}][\p{L}\p{M}0-9 ._'’@-]{0,119}?)\s+(?:mua|lấy|lay|đặt|dat|chốt|chot|order)\s+(.+)$/iu);
+    if (!match || match[1].trim().split(/\s+/).length > 8 || findMoney(match[1], false).length ||
+        /^(?:da|chua|dang|vua|se|nho|can|ghi chu|note|khach|nguoi)\b/.test(fold(match[1]))) return null;
+    const name = clean(match[1]), item = clean(match[2]);
+    const trailing = splitTrailingStatuses(item);
+    const tokens = findMoney(trailing.item, false);
+    const terminal = tokens.length === 1 && !clean(trailing.item.slice(tokens[0].index + tokens[0].length));
+    const repeatedVerb = /\s+(?:mua|lấy|lay|đặt|dat|chốt|chot|order)\s+/iu.test(item);
+    return { name, item, reliable: terminal && !repeatedVerb && !!removeMoney(trailing.item) };
+  }
+
   function parseBlock(lines) {
     const fields = { name: '', item: '', price: '', note: '', statuses: '', issues: [] };
     const ordinary = [];
@@ -266,8 +282,20 @@
       }
       ordinary.push(line);
     }
-    if (!fields.name && ordinary.length >= 2) fields.name = ordinary.shift();
-    if (!fields.item && ordinary.length) fields.item = ordinary.shift();
+    const natural = !fields.name && !fields.item && ordinary.length ? naturalOrder(ordinary[0]) : null;
+    if (natural) {
+      if (natural.reliable) {
+        fields.name = natural.name;
+        fields.item = natural.item;
+        ordinary.shift();
+      } else {
+        fields.item = ordinary.shift();
+        fields.issues.push(issue('unparsed_text', 'Câu đặt hàng chưa tách chắc chắn. Em Kem sẽ hỗ trợ kiểm tra.'));
+      }
+    } else {
+      if (!fields.name && ordinary.length >= 2) fields.name = ordinary.shift();
+      if (!fields.item && ordinary.length) fields.item = ordinary.shift();
+    }
     if (ordinary.length) {
       fields.note += (fields.note ? '\n' : '') + ordinary.join('\n');
       fields.extraText = ordinary.join('\n');
@@ -288,7 +316,14 @@
     const itemMoney = findMoney(trailing.item, false);
     const priceMoney = findMoney(price.text, true);
     const extraMoney = findMoney(extractParenthetical(fields.extraText).text, false);
-    const allMoney = itemMoney.concat(priceMoney, extraMoney);
+    const customerMoney = findMoney(customer.text, false);
+    const allMoney = itemMoney.concat(priceMoney, extraMoney, customerMoney);
+    if (customerMoney.length) fields.issues.push(issue('unparsed_text', 'Tên khách chứa số tiền; có thể nhiều đơn đã bị gộp. Hãy kiểm tra nội dung gốc.'));
+    // An explicit monetary token lost during parsing must prevent automatic selection.
+    const sourceMoney = findMoney(annotations.text, false);
+    if (sourceMoney.length > allMoney.filter(entry => !entry.bare).length) {
+      fields.issues.push(issue('unparsed_text', 'Có số tiền trong nguồn chưa được đối chiếu. Hãy kiểm tra nội dung gốc.'));
+    }
     const candidate = allMoney.length ? allMoney[0].amount : null;
     const missingUnit = allMoney.length === 1 && allMoney[0].bare;
     const basis = allMoney.length === 1 && !missingUnit ?
@@ -299,7 +334,7 @@
       id: 'quick-draft-' + (index + 1), sourceText,
       name: customer.text.replace(/^\d+[.)]\s+/, ''),
       item: removeMoney(trailing.item),
-      amountVnd: allMoney.length === 1 && !missingUnit && basis === 'total' ? candidate : null,
+      amountVnd: allMoney.length === 1 && !missingUnit && basis === 'total' && !customerMoney.length && sourceMoney.length <= allMoney.filter(entry => !entry.bare).length ? candidate : null,
       candidateAmountVnd: candidate, priceBasis: basis,
       pay: statuses.pay, del: statuses.del, note: noteParts.join('\n'),
       issues: (fields.issues || []).concat(statuses.issues)
@@ -348,6 +383,7 @@
         add(parseRow(line, headers), rawLine);
         continue;
       }
+      if (naturalOrder(line) && block.length) flush();
       const isStatus = statusOnly(line);
       if ((!isStatus && hasStatus) || (/^(?:(?:ten\s+)?khach(?:\s+hang)?|nguoi mua)\s*[:：]/.test(fold(line)) && block.length)) flush();
       block.push(line);
