@@ -403,6 +403,7 @@
     if (key === 'amountVnd') {
       draft.amountVnd = amountValue(control.value); draft.candidateAmountVnd = draft.amountVnd;
       draft.priceBasis = draft.amountVnd === null ? 'missing' : 'total';
+      if (draft.issues.some(i => i.code === 'calculated_total') && !draft.issues.some(i => i.code === 'calculation_edited')) draft.issues.push({code:'calculation_edited', message:'Bạn đã sửa thành tiền. Hãy cập nhật phép tính và số còn phải thu trong ghi chú nếu cần.'});
     } else if (key === 'commissionVnd') draft.commissionVnd = amountValue(control.value) ?? 0;
     else draft[key] = control.value;
     if (!wasValid && selectable(draft) && !draft.issues.some(issue => ['existing_duplicate', 'possible_duplicate'].includes(issue.code))) draft.selected = true;
