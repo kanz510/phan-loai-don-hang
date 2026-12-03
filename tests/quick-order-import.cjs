@@ -11,7 +11,7 @@ const flow = require('../quick-order-flow.js');
 const source = fs.readFileSync(path.join(__dirname, '../quick-order-import.js'), 'utf8');
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); await new Promise(resolve => setImmediate(resolve)); };
 
-function boot({ storage = new Map(), fetchAI, importRows, demo = false } = {}) {
+function boot({ storage = new Map(), aliasStorage = new Map(), fetchAI, importRows, demo = false } = {}) {
   const { window, document } = parseHTML('<!doctype html><html><body><section id="editor"><h3 id="formTitle">Thêm đơn mới</h3><span id="formMode">Đơn mới</span><p id="dialogNotice"></p><form id="orderForm"></form></section></body></html>');
   // Linkedom has no visual layout and its select.value setter is browser-only.
   window.HTMLElement.prototype.scrollIntoView = function () {};
@@ -28,6 +28,7 @@ function boot({ storage = new Map(), fetchAI, importRows, demo = false } = {}) {
     URLSearchParams, Intl, Date, AbortController, DOMException, setTimeout, clearTimeout,
     confirm: prompt => { calls.confirms.push(prompt); return true; }, authorized: true, dataLoaded: true, activeUser: { id: 'account-one' }, authEpoch: 1,
     busy: false, orders: [], SUPABASE_URL: 'https://example.test', SUPABASE_ANON_KEY: 'public',
+    localStorage: { getItem: key => aliasStorage.get(key) || null, setItem: (key, value) => aliasStorage.set(key, value) },
     sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     refreshOrders: async () => {},
     fetch: async (url, options) => { calls.ai.push({ url, body: JSON.parse(options.body), signal: options.signal }); return fetchAI ? fetchAI(calls.ai.at(-1)) : { ok: false, status: 503, json: async () => ({ error: 'AI tạm gián đoạn' }) }; }
@@ -213,3 +214,35 @@ test('demo UI stays entirely local and never calls the production save adapter o
  assert.equal(app.calls.saves.length, 0);
  assert.equal(app.byId('quickOrderSave').disabled, false);
  });
+
+test('V4 collapses valid cards and learns only explicitly approved whole-product aliases per account', async () => {
+  const aliasStorage = new Map();
+  const app = boot({aliasStorage});
+  app.paste('Lan\tDior 029 ub 340k'); await flush();
+  const card = app.document.querySelector('.qo-card');
+  assert.equal(card.querySelector('.qo-detail').hidden, true);
+  card.querySelector('[data-qo-toggle]').dispatchEvent(new app.window.Event('click', {bubbles:true}));
+  assert.equal(card.querySelector('.qo-detail').hidden, false);
+  const field = card.querySelector('[data-qo-field="item"]');
+  app.input(field.id, 'Son Dior 029 unbox');
+  assert.equal(aliasStorage.size, 0);
+  card.querySelector('[data-qo-remember]').dispatchEvent(new app.window.Event('click', {bubbles:true}));
+  assert.equal(aliasStorage.size, 1);
+  const next = boot({aliasStorage});
+  next.paste('Hoa\tDior 029 ub 350k'); await flush();
+  assert.equal(next.document.querySelector('[data-qo-field="item"]').value, 'Son Dior 029 unbox');
+  assert.equal(next.document.querySelector('[data-qo-field="amountVnd"]').value, '350');
+  next.window.quickOrderState.resetForSession(); next.ctx.activeUser = {id:'account-two'};
+  next.paste('Hoa\tDior 029 ub 350k'); await flush();
+  assert.equal(next.document.querySelector('[data-qo-field="item"]').value, 'Dior 029 ub');
+});
+test('V4 shows arithmetic in notes and opens warning cards by default', async () => {
+  const app = boot();
+  app.paste('Ngọc lấy Dior 029 và 009 mỗi cây 340k, thêm túi 50k, cọc 200k, mai ship COD'); await flush();
+  assert.equal(app.calls.ai.length, 0);
+  assert.equal(app.document.querySelector('.qo-detail').hidden, false);
+  assert.match(app.document.querySelector('[data-qo-field="note"]').value, /530\.000đ/);
+  assert.match(app.byId('quickOrderTotal').textContent, /730\.000/);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.saves[0][0].price, 730);
+});
