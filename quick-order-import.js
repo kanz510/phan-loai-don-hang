@@ -89,10 +89,9 @@
     </div>
     <div class="qo-paste">
       <div class="qo-label-line"><label for="quickOrderText">Danh sách đơn của bạn</label><button type="button" class="secondary qo-text-button" id="quickOrderClear">Xóa nội dung</button></div>
-      <textarea id="quickOrderText" rows="8" spellcheck="false" placeholder="Dán danh sách đơn hàng vào đây..." aria-describedby="quickOrderHint quickOrderCount"></textarea>
-      <div class="qo-input-meta"><span id="quickOrderHint">Dán từng dòng như ghi chú của bạn. Nội dung trong ngoặc tự chuyển vào Ghi chú.</span><span id="quickOrderCount">0 / 20.000</span></div>
+      <textarea id="quickOrderText" rows="8" spellcheck="false" placeholder="Dán danh sách đơn hàng vào đây..." aria-describedby="quickOrderCount"></textarea>
+      <div class="qo-input-meta" style="justify-content:flex-end"><span id="quickOrderCount">0 / 20.000</span></div>
       <div class="qo-paste-actions"><button type="button" class="secondary" id="quickOrderPaste">Dán từ bộ nhớ</button><button type="button" id="quickOrderScan"><span aria-hidden="true">✦</span> Quét danh sách</button></div>
-      <p class="qo-subtle">Tối đa 100 đơn mỗi lượt. Số tiền thiếu hoặc chưa rõ sẽ được đánh dấu.</p>
     </div>
     <p class="qo-message" id="quickOrderMessage" role="status" aria-live="polite" hidden></p>
     <div class="qo-success" id="quickOrderSuccess" role="status" aria-live="polite" hidden></div>
