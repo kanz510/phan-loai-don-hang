@@ -7,11 +7,6 @@
   const flow = window.QuickOrderFlow;
   if (!editor || !manualForm || !parser || !flow || new URLSearchParams(location.search).has('id')) return;
 
-  const sample = `Bảo Ngọc\t- Kem dưỡng EM 30ml 225K ( SHIP COD - ĐÃ ĐẶT HÀNG )
-Trúc ( Thread naautuu_nt )\t- Son Dior 029 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
-Phuong Thao IG\t- Son Dior 029 fullbox + túi 590k ( SHIP COD - ĐÃ ĐẶT HÀNG )
-Đoàn Lâm Anh ( Thread lamanhdoan )\t- Son dior 024 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
-Diệu Linh ( Fb Lingg Dieu )\t- Son Dior 009 fullbox 550k ( SHIP COD - ĐÃ ĐẶT HÀNG )`;
   const payments = ['Chưa rõ', 'CK', 'COD', 'Tiền mặt', 'Chưa thanh toán'];
   const deliveries = ['Chưa rõ', 'Đã giao', 'Chưa giao', 'Đã hủy'];
   const fieldIssues = new Set(['missing_name', 'missing_item', 'missing_price',
@@ -93,8 +88,8 @@ Diệu Linh ( Fb Lingg Dieu )\t- Son Dior 009 fullbox 550k ( SHIP COD - ĐÃ Đ�
       <div><span class="qo-kicker">EM KEM GIÚP MAY</span><h4>Dán một lần, thêm nhiều đơn.</h4><p>Kem tách tên khách, hàng mua và số tiền. May xem lại rồi thêm nhé.</p></div>
     </div>
     <div class="qo-paste">
-      <div class="qo-label-line"><label for="quickOrderText">Danh sách đơn của bạn</label><button type="button" class="secondary qo-text-button" id="quickOrderSample">Dùng ví dụ</button></div>
-      <textarea id="quickOrderText" rows="8" spellcheck="false" placeholder="Bảo Ngọc&#9;- Kem dưỡng EM 30ml 225K ( SHIP COD - ĐÃ ĐẶT HÀNG )&#10;Trúc ( Thread naautuu_nt )&#9;- Son Dior 029 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )" aria-describedby="quickOrderHint quickOrderCount"></textarea>
+      <div class="qo-label-line"><label for="quickOrderText">Danh sách đơn của bạn</label><button type="button" class="secondary qo-text-button" id="quickOrderClear">Xóa nội dung</button></div>
+      <textarea id="quickOrderText" rows="8" spellcheck="false" placeholder="Dán danh sách đơn hàng vào đây..." aria-describedby="quickOrderHint quickOrderCount"></textarea>
       <div class="qo-input-meta"><span id="quickOrderHint">Dán từng dòng như ghi chú của bạn. Nội dung trong ngoặc tự chuyển vào Ghi chú.</span><span id="quickOrderCount">0 / 20.000</span></div>
       <div class="qo-paste-actions"><button type="button" class="secondary" id="quickOrderPaste">Dán từ bộ nhớ</button><button type="button" id="quickOrderScan"><span aria-hidden="true">✦</span> Quét danh sách</button></div>
       <p class="qo-subtle">Tối đa 100 đơn mỗi lượt. Số tiền thiếu hoặc chưa rõ sẽ được đánh dấu.</p>
@@ -228,7 +223,8 @@ Diệu Linh ( Fb Lingg Dieu )\t- Son Dior 009 fullbox 550k ( SHIP COD - ĐÃ Đ�
     byId('quickOrderSelect').disabled = locked() || !ready.length;
     byId('quickOrderScan').disabled = locked() || !sourceInput.value.trim();
     byId('quickOrderScan').textContent = state.scanning ? 'Em Kem đang hỗ trợ…' : '✦ Quét danh sách';
-    for (const id of ['quickOrderSample', 'quickOrderPaste', 'quickOrderNew']) byId(id).disabled = locked();
+    for (const id of ['quickOrderPaste', 'quickOrderNew']) byId(id).disabled = locked();
+    byId('quickOrderClear').disabled = locked() || !sourceInput.value;
     manualButton.disabled = openButton.disabled = locked();
     sourceInput.disabled = locked();
     view.setAttribute('aria-busy', String(state.scanning || state.saving));
@@ -250,10 +246,9 @@ Diệu Linh ( Fb Lingg Dieu )\t- Son Dior 009 fullbox 550k ( SHIP COD - ĐÃ Đ�
     updateSummary();
   }
   sourceInput.addEventListener('input', updateCount);
-  byId('quickOrderSample').addEventListener('click', () => {
+  byId('quickOrderClear').addEventListener('click', () => {
     if (locked()) return;
-    if (sourceInput.value.trim() && sourceInput.value !== sample && !confirm('Thay nội dung đang nhập bằng danh sách ví dụ?')) return;
-    sourceInput.value = sample; updateCount(); sourceInput.focus(); message('Đã điền 5 đơn ví dụ. Bấm Quét danh sách để thử.');
+    sourceInput.value = ''; updateCount(); sourceInput.focus();
   });
   byId('quickOrderPaste').addEventListener('click', async () => {
     if (locked()) return;

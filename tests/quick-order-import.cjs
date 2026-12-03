@@ -56,7 +56,11 @@ function aiResponse(request) {
 
 test('approved sample stays local, removes product markers/parentheses and saves all five real rows once', async () => {
   const app = boot();
-  app.click('quickOrderOpen'); app.click('quickOrderSample'); app.click('quickOrderScan'); await flush();
+  app.paste(`Bảo Ngọc\t- Kem dưỡng EM 30ml 225K ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Trúc ( Thread naautuu_nt )\t- Son Dior 029 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Phuong Thao IG\t- Son Dior 029 fullbox + túi 590k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Đoàn Lâm Anh ( Thread lamanhdoan )\t- Son dior 024 unbox 340k ( SHIP COD - ĐÃ ĐẶT HÀNG )
+Diệu Linh ( Fb Lingg Dieu )\t- Son Dior 009 fullbox 550k ( SHIP COD - ĐÃ ĐẶT HÀNG )`); await flush();
   assert.equal(app.calls.ai.length, 0);
   assert.equal(app.document.querySelectorAll('.qo-card').length, 5);
   assert.equal(app.byId('quickOrderSave').disabled, false);
@@ -189,3 +193,12 @@ test('demo UI stays entirely local and never calls the production save adapter o
   assert.equal(app.storage.size, 0);
   assert.match(app.byId('quickOrderSuccess').textContent, /bản demo/);
 });
+
+ test('clear input disables scan and prevents saving stale results', async () => {
+ const app = boot(); app.paste('Lan\tSon Dior 340k'); await flush();
+ app.click('quickOrderClear');
+ assert.equal(app.byId('quickOrderText').value, '');
+ assert.equal(app.byId('quickOrderScan').disabled, true);
+ assert.equal(app.byId('quickOrderSave').disabled, true);
+ assert.equal(app.byId('quickOrderClear').disabled, true);
+ });
