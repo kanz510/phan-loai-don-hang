@@ -304,3 +304,15 @@ test('one customer with four bullet products is one quick order and does not cal
   assert.equal(app.calls.saves[0].length, 1);
   assert.equal(app.calls.saves[0][0].price, 895);
 });
+
+test('V5 displays full order total rather than outstanding COD and saves one confirmed row', async () => {
+  const app=boot(); app.paste("Ngọc Anh lấy 2 son Dior màu 001 và 029 đồng giá 340k/cây, thêm kem chống nắng DBH 1tr300k loại 50ml, son Romand 08 giá 165k, bớt khách 45k, ship 30k, khách đã cọc 500k, phần còn lại COD, hàng đã đặt."); await flush();
+  assert.equal(app.calls.ai.length,0);
+  assert.equal(app.document.querySelectorAll('.qo-card').length,1);
+  assert.match(app.byId('quickOrderTotal').textContent,/2\.130\.000/);
+  assert.match(app.document.querySelector('[data-qo-field="note"]').value,/1\.630\.000đ/);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.confirms.length,1);
+  assert.equal(app.calls.saves[0].length,1);
+  assert.equal(app.calls.saves[0][0].price,2130);
+});
