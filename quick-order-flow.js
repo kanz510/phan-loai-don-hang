@@ -8,7 +8,7 @@
   const payments = ['Chưa rõ', 'CK', 'COD', 'Tiền mặt', 'Chưa thanh toán'];
   const deliveries = ['Chưa rõ', 'Đã giao', 'Chưa giao', 'Đã hủy'];
   const relevantIssues = new Set(['missing_name', 'missing_item', 'missing_price', 'unparsed_text', 'extra_columns', 'multiple_money', 'ambiguous_money_unit', 'ambiguous_price_scope']);
-  const serverIssues = new Set([...relevantIssues, 'calculated_total', 'unmatched_parentheses', 'ambiguous_calculation', 'inconsistent_total', 'unaccounted_money']);
+  const serverIssues = new Set([...relevantIssues, 'calculated_total', 'balance_review', 'unmatched_parentheses', 'ambiguous_calculation', 'inconsistent_total', 'unaccounted_money']);
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
   const validAmount = value => Number.isSafeInteger(value) && value >= 0 && value <= 9000000000000;
 

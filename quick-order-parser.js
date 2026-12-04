@@ -178,6 +178,64 @@
     return { item, statuses: '' };
   }
 
+  function splitTrailingDetails(text) {
+    let item = text;
+    const notes = [], statuses = [], issues = [];
+    // These are complete operational phrases, not arbitrary words after a
+    // price. Preserve negation and the entire collection instruction verbatim.
+    const boundary = /(?:^|\s+|[,;]\s*)(?=(?:(?:ngày\s+mai|ngay\s+mai|hôm\s+nay|hom\s+nay|tối\s+nay|toi\s+nay|mai|chưa|chua|đã|da)\s+(?:đóng|dong)\b|(?:(?:chưa|chua|không|khong|chỉ|chi|cần|can|còn|con|sẽ|se|phải|phai|muốn|muon)\s+)*thu\s+cod\b))/giu;
+    while (item) {
+      const trailing = splitTrailingStatuses(item);
+      if (trailing.statuses) { statuses.unshift(trailing.statuses); item = trailing.item; continue; }
+      let found = null;
+      for (const match of item.matchAll(boundary)) {
+        const suffix = clean(item.slice(match.index)).replace(/^[,;]\s*/, '');
+        const value = fold(suffix).replace(/[.!;]+$/u, '').trim();
+        const packing = /^(?:ngay mai|hom nay|toi nay|mai|chua|da)\s+dong(?:\s+(?:hang|goi|don))?$/.test(value);
+        const collection = /^(?:(?:chua|khong|chi|can|con|se|phai|muon)\s+)*thu\s+cod\b/.test(value);
+        const money = collection ? findMoney(suffix, false) : [];
+        const collectionPrefix = money.length === 1 ? fold(suffix.slice(0, money[0].index)) : '';
+        const collectionSuffix = money.length === 1 ? fold(suffix.slice(money[0].index + money[0].length)).replace(/[.!;]+$/u, '').trim() : '';
+        // A collection clause cannot swallow a later unpriced product. Only
+        // a short, recognized reason can follow its amount; all other text
+        // stays in the unresolved product source for AI/manual review.
+        const validCollection = collection && money.length === 1 &&
+          /^(?:(?:chua|khong|chi|can|con|se|phai|muon)\s+)*thu\s+cod\s*[:：]?$/.test(collectionPrefix) &&
+          /^(?:(?:tien|phi)\s+)?(?:tui(?:\s+hang)?|ship|van chuyen|giao hang)?$/.test(collectionSuffix) &&
+          Number.isSafeInteger(money[0].amount) && money[0].amount >= 0 && money[0].amount <= MAX_AMOUNT_VND;
+        if (!packing && !validCollection) continue;
+        found = { start: match.index, suffix, collection };
+        break;
+      }
+      if (!found) break;
+      notes.unshift(found.suffix);
+      if (found.collection) issues.push(issue('balance_review', 'Đã giữ riêng số tiền thu COD trong ghi chú. Hãy kiểm tra khoản cần thu và lịch sử thanh toán trước khi thêm.'));
+      item = item.slice(0, found.start).replace(/[\s,;]+$/u, '');
+    }
+    return { item, statuses: statuses.join(' '), notes, issues: uniqueIssues(issues), noteMoneyCount: notes.reduce((count, note) => count + findMoney(note, false).length, 0) };
+  }
+
+  function inlineProductTotal(text, quantityText) {
+    const groups = text.split(/\s+[-–—]\s+/u);
+    if (groups.length < 2 || groups.length > 50 || hasMultipleQuantity('', quantityText)) return null;
+    const rows = [];
+    for (const group of groups) {
+      const tokens = findMoney(group, false);
+      if (tokens.length !== 1) return null;
+      const token = tokens[0], prefix = clean(group.slice(0, token.index));
+      if (!prefix || !/[\p{L}]/u.test(prefix) || clean(group.slice(token.index + token.length)).replace(/[.!;]+$/u, '') ||
+          !Number.isSafeInteger(token.amount) || token.amount < 0 || token.amount > MAX_AMOUNT_VND ||
+          isUnitPrice(group) || (hasMultipleQuantity(group) && !hasExplicitTotal(group)) ||
+          /\b(?:coc|ship|phi|giam|bot|tong|thanh tien|con|thu|cod|chua|khong|ck|chuyen khoan|thanh toan|mua|lay|dat|chot|order)\b/.test(fold(prefix))) return null;
+      rows.push({ item: removeMoney(group), amount: token.amount });
+    }
+    const total = rows.reduce((sum, row) => sum + BigInt(row.amount), 0n);
+    if (total > BigInt(MAX_AMOUNT_VND)) return null;
+    const format = value => new Intl.NumberFormat('vi-VN').format(value) + 'đ';
+    return { item: rows.map(row => row.item).join(' + '), amount: Number(total),
+      note: rows.map(row => row.item + ': ' + format(row.amount)).join(' + ') + '; Tổng đơn: ' + format(Number(total)) };
+  }
+
   function isUnitPrice(text, hint) {
     const value = fold(text);
     return hint === 'unit' || /(?:\/\s*(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai)\b)|\b(?:don gia|moi\s+(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai))\b/.test(value);
@@ -186,6 +244,10 @@
   function hasMultipleQuantity(text, quantityText) {
     const value = fold(text), explicit = clean(quantityText);
     if (/^[1-9]\d*$/.test(explicit) && Number(explicit) > 1) return true;
+    const countWords = '(?:hai|ba|bon|nam|sau|bay|tam|chin|muoi)';
+    if (new RegExp('^' + countWords + '$').test(fold(explicit)) ||
+        new RegExp('(?:^|[\\s,;:(])' + countWords + '\\s+(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai)\\b').test(value) ||
+        new RegExp('^\\s*' + countWords + '\\s+(?:son|kem|tui|serum|phan|nuoc hoa)\\b').test(value)) return true;
     // Count words and x2 are quantities; shade 029, 30ml and SKU strings are not.
     const patterns = [
       /(?:^|[\s,;:(])([1-9]\d*)\s*(?:cay|sp|san pham|cai|chiec|hop|thoi|mon|bo|lo|tuyp|chai)\b/g,
@@ -274,9 +336,9 @@
     if (!match || match[1].trim().split(/\s+/).length > 8 || findMoney(match[1], false).length ||
         /^(?:da|chua|dang|vua|se|nho|can|ghi chu|note|khach|nguoi)\b/.test(fold(match[1]))) return null;
     const name = clean(match[1]), item = clean(match[2]);
-    const trailing = splitTrailingStatuses(item);
+    const trailing = splitTrailingDetails(item);
     const tokens = findMoney(trailing.item, false);
-    const terminal = tokens.length === 1 && !clean(trailing.item.slice(tokens[0].index + tokens[0].length));
+    const terminal = (tokens.length === 1 && !clean(trailing.item.slice(tokens[0].index + tokens[0].length))) || !!inlineProductTotal(trailing.item);
     const repeatedVerb = /\s+(?:mua|lấy|lay|đặt|dat|chốt|chot|order)\s+/iu.test(item);
     return { name, item, reliable: terminal && !repeatedVerb && !!removeMoney(trailing.item) };
   }
@@ -287,6 +349,14 @@
     for (const line of lines) {
       const normalized = fold(line);
       if (statusOnly(line)) { fields.statuses += ' ' + line; continue; }
+      const detail = splitTrailingDetails(line);
+      if (!detail.item && detail.notes.length) {
+        detail.notes.forEach(note => appendNote(fields, note));
+        fields.noteMoneyCount = (fields.noteMoneyCount || 0) + detail.noteMoneyCount;
+        fields.statuses += ' ' + detail.notes.join(' ') + ' ' + detail.statuses;
+        fields.issues.push(...detail.issues);
+        continue;
+      }
       const annotation = extractParenthetical(line);
       if (annotation.notes.length && !annotation.text && !annotation.unbalanced) continue;
       if (/^(?:(?:ten\s+)?khach(?:\s+hang)?|nguoi mua|ten)\s*[:：]/.test(normalized)) {
@@ -453,44 +523,52 @@
     const customer = extractParenthetical(fields.name);
     const product = extractParenthetical(fields.item);
     const price = extractParenthetical(fields.price);
-    const trailing = splitTrailingStatuses(stripProductMarker(product.text));
+    const trailing = splitTrailingDetails(stripProductMarker(product.text));
     // Social account handles remain notes, even when a handle contains "ck".
     const statusNotes = annotations.notes.filter(note => !/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(fold(note)));
-    const statuses = getStatuses(extractParenthetical(fields.statuses).text + ' ' + trailing.statuses + ' ' + statusNotes.join(' '));
+    const statuses = getStatuses(extractParenthetical(fields.statuses).text + ' ' + trailing.statuses + ' ' + trailing.notes.join(' ') + ' ' + statusNotes.join(' '));
     const itemMoney = findMoney(trailing.item, false);
     const priceMoney = findMoney(price.text, true);
     const extraMoney = findMoney(extractParenthetical(fields.extraText).text, false);
     const customerMoney = findMoney(customer.text, false);
     const allMoney = itemMoney.concat(priceMoney, extraMoney, customerMoney);
+    const inline = !price.text && !fields.extraText && !customerMoney.length && !annotations.unbalanced ? inlineProductTotal(trailing.item, fields.quantityText) : null;
     if (customerMoney.length) fields.issues.push(issue('unparsed_text', 'Tên khách chứa số tiền; có thể nhiều đơn đã bị gộp. Hãy kiểm tra nội dung gốc.'));
     // An explicit monetary token lost during parsing must prevent automatic selection.
     const sourceMoney = findMoney(annotations.text, false);
-    if (sourceMoney.length > allMoney.filter(entry => !entry.bare).length) {
+    const accountedMoney = allMoney.filter(entry => !entry.bare).length + trailing.noteMoneyCount + (fields.noteMoneyCount || 0);
+    if (sourceMoney.length > accountedMoney) {
       fields.issues.push(issue('unparsed_text', 'Có số tiền trong nguồn chưa được đối chiếu. Hãy kiểm tra nội dung gốc.'));
     }
-    const candidate = allMoney.length ? allMoney[0].amount : null;
+    const candidate = inline ? inline.amount : allMoney.length ? allMoney[0].amount : null;
     const missingUnit = allMoney.length === 1 && allMoney[0].bare;
-    let basis = allMoney.length === 1 && !missingUnit ?
+    let basis = inline ? 'total' : allMoney.length === 1 && !missingUnit ?
       (isUnitPrice(trailing.item + ' ' + price.text, fields.priceHint) ? 'unit' : 'total') : 'missing';
+    const incompleteInline = !inline && trailing.item.split(/\s+[-–—]\s+/u).slice(0, -1).some(group => findMoney(group, false).length);
+    if (incompleteInline && basis === 'total') {
+      basis = 'missing';
+      fields.issues.push(issue('unparsed_text', 'Có nhóm sản phẩm hoặc khoản tiền sau dấu phân cách chưa được xác minh. Hãy kiểm tra thành tiền cả đơn.'));
+    }
     const priceText = trailing.item + ' ' + price.text;
     if (basis === 'total' && hasMultipleQuantity(priceText, fields.quantityText) && !hasExplicitTotal(priceText, fields.priceHint)) {
       basis = 'missing';
       fields.issues.push(issue('ambiguous_price_scope', 'Có nhiều sản phẩm nhưng chưa rõ giá mỗi sản phẩm hay thành tiền cả đơn. Hãy kiểm tra trước khi thêm.'));
     }
     const originalNote = extractParenthetical(fields.note).text;
-    const noteParts = annotations.notes.concat(originalNote && !/^(?:ghi chú|note)\s*[:：]\s*$/iu.test(originalNote) ? [originalNote] : []);
+    const noteParts = annotations.notes.concat(originalNote && !/^(?:ghi chú|note)\s*[:：]\s*$/iu.test(originalNote) ? [originalNote] : [], trailing.notes, inline ? [inline.note] : []);
     const draft = {
       id: 'quick-draft-' + (index + 1), sourceText,
       name: customer.text.replace(/^\d+[.)]\s+/, ''),
-      item: removeMoney(trailing.item),
-      amountVnd: allMoney.length === 1 && !missingUnit && basis === 'total' && !customerMoney.length && sourceMoney.length <= allMoney.filter(entry => !entry.bare).length ? candidate : null,
+      item: inline ? inline.item : removeMoney(trailing.item),
+      amountVnd: (inline || allMoney.length === 1) && !missingUnit && basis === 'total' && !customerMoney.length && sourceMoney.length <= accountedMoney ? candidate : null,
       candidateAmountVnd: candidate, priceBasis: basis,
       pay: statuses.pay, del: statuses.del, note: noteParts.join('\n'),
-      issues: (fields.issues || []).concat(statuses.issues)
+      issues: (fields.issues || []).concat(statuses.issues, trailing.issues)
     };
     if (annotations.unbalanced) draft.issues.push(issue('unmatched_parentheses', 'Có dấu ngoặc chưa khép đúng; nội dung được giữ nguyên. Hãy kiểm tra tên, sản phẩm và ghi chú.'));
     if (missingUnit) draft.issues.push(issue('ambiguous_money_unit', 'Số tiền chưa ghi đơn vị (đồng hay nghìn đồng). Hãy nhập đúng thành tiền và xác nhận đã kiểm tra.'));
-    if (allMoney.length > 1) draft.issues.push(issue('multiple_money', 'Có nhiều số tiền trong đoạn. Hãy nhập đúng thành tiền và xác nhận đã kiểm tra.'));
+    if (inline) draft.issues.push(issue('calculated_total', 'Thành tiền được cộng từ các nhóm sản phẩm ghi rõ giá. Hãy kiểm tra phép tính trong ghi chú trước khi thêm.'));
+    else if (allMoney.length > 1) draft.issues.push(issue('multiple_money', 'Có nhiều số tiền trong đoạn. Hãy nhập đúng thành tiền và xác nhận đã kiểm tra.'));
     draft.issues = validateDraft(draft);
     return draft;
   }
@@ -498,10 +576,10 @@
 
   function parseListProduct(text, priceCell = '', priceHint = '') {
     const annotation = extractParenthetical(text);
-    const trailing = splitTrailingStatuses(annotation.text);
+    const trailing = splitTrailingDetails(annotation.text);
     const productText = stripProductMarker(trailing.item);
     const tokens = findMoney(productText, false);
-    const issues = [];
+    const issues = [...trailing.issues];
     let item = productText, amount = null;
     const unitPrice = priceHint === 'unit' || isUnitPrice(productText, priceHint);
     if (tokens.length > 1) {
@@ -510,7 +588,7 @@
     } else if (tokens.length === 1) {
       const suffix = clean(productText.slice(tokens[0].index + tokens[0].length)).replace(/[.!?;]+$/u, '');
       item = removeMoney(productText);
-      if (unitPrice) issues.push(issue('ambiguous_price_scope', 'Dòng này ghi giá đơn vị, chưa xác định thành tiền của sản phẩm.'));
+      if (unitPrice || (hasMultipleQuantity(productText) && !hasExplicitTotal(productText, priceHint))) issues.push(issue('ambiguous_price_scope', 'Dòng này chưa xác định rõ giá mỗi sản phẩm hay thành tiền của cả nhóm sản phẩm.'));
       else if (suffix) issues.push(issue('unparsed_text', 'Còn nội dung sau số tiền của sản phẩm chưa được nhận diện.'));
       else if (Number.isSafeInteger(tokens[0].amount) && tokens[0].amount >= 0) amount = tokens[0].amount;
       else issues.push(issue('invalid_amount', 'Giá sản phẩm không hợp lệ.'));
@@ -524,7 +602,7 @@
       } else if (Number.isSafeInteger(priceTokens[0].amount) && priceTokens[0].amount >= 0) amount = priceTokens[0].amount;
       else issues.push(issue('invalid_amount', 'Giá sản phẩm không hợp lệ.'));
     }
-    return { item: clean(item), amount, notes: annotation.notes, statuses: trailing.statuses, issues, unbalanced: annotation.unbalanced };
+    return { item: clean(item), amount, notes: annotation.notes.concat(trailing.notes), statuses: trailing.statuses + ' ' + trailing.notes.join(' '), issues, unbalanced: annotation.unbalanced };
   }
 
   function parseLabeledTotal(line) {
@@ -642,6 +720,15 @@
         if (statusOnly(line)) {
           pendingOrder.sourceLines.push(rawLine);
           pendingOrder.fields.statuses += ' ' + line;
+          continue;
+        }
+        const detail = splitTrailingDetails(line);
+        if (!detail.item && detail.notes.length) {
+          pendingOrder.sourceLines.push(rawLine);
+          detail.notes.forEach(note => appendNote(pendingOrder.fields, note));
+          pendingOrder.fields.noteMoneyCount = (pendingOrder.fields.noteMoneyCount || 0) + detail.noteMoneyCount;
+          pendingOrder.fields.statuses += ' ' + detail.notes.join(' ') + ' ' + detail.statuses;
+          pendingOrder.fields.issues.push(...detail.issues);
           continue;
         }
         if (/^(?:ghi chú|ghi chu|note)\s*[:：]/iu.test(line)) {

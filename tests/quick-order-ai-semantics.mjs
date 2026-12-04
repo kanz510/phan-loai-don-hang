@@ -34,8 +34,51 @@ test('explicit quantity multiplies only independently grounded unit price',()=>{
 });
 
 test('currency conversion stays exact and cannot use a substring of a currency token',()=>{
- for(const [evidence,expected] of [['0.125k',125],['1.001k',1001],['1tr2',1200000],['340.000đ',340000],['340 000 VND',340000],['0đ',0],['1,5 triệu',1500000]])assert.equal(parse(draft('Lan lấy Son '+evidence,[item('Son',{lineTotalText:evidence})])).amountVnd,expected,evidence);
+ for(const [evidence,expected] of [['0.125k',125],['1.001k',1001],['1tr2',1200000],['1tr570K',1570000],['1 TR 5k',1005000],['2 triệu 050 nghìn',2050000],['340.000đ',340000],['340 000 VND',340000],['0đ',0],['1,5 triệu',1500000]])assert.equal(parse(draft('Lan lấy Son '+evidence,[item('Son',{lineTotalText:evidence})])).amountVnd,expected,evidence);
  for(const [source,evidence] of [['Lan lấy Son 1.001k','001k'],['Lan lấy Son 1340k','340k'],['Lan lấy Son ABC340k','340k'],['Lan lấy Son 0.0001k','0.0001k'],['Lan lấy Son -340k','-340k'],['Lan lấy Son 9000000000001đ','9000000000001đ']])blocked(draft(source,[item('Son',{lineTotalText:evidence})]));
+ for(const [source,evidence] of [['Lan lấy Son 1tr570K','570K'],['Lan lấy Son 1tr570K','1tr570'],['Lan lấy Son ABC1tr570K','1tr570K'],['Lan lấy Son 1tr570K999','1tr570K'],['Lan lấy Son -1tr570K','-1tr570K'],['Lan lấy Son 9000000tr001K','9000000tr001K']])blocked(draft(source,[item('Son',{lineTotalText:evidence})]));
+});
+
+test('priced bundles keep their accessories and compound currency totals',()=>{
+ const first='Lan\t- Son Dior 029 unbox + túi 380K - Son Dior 009 fullbox 550k (SHIP COD - ĐÃ ĐẶT HÀNG)';
+ assert.equal(parse(draft(first,[item('Son Dior 029 unbox + túi',{lineTotalText:'380K'}),item('Son Dior 009 fullbox',{lineTotalText:'550k'})],{pay:'COD',del:'Chưa giao'})).amountVnd,930000);
+ const second='Lan\t- HL Dior 002 + túi hãng 1tr570K - Son Dior 009 unbox 340K (SHIP COD - ĐÃ ĐẶT HÀNG)';
+ const result=parse(draft(second,[item('HL Dior 002 + túi hãng',{lineTotalText:'1tr570K'}),item('Son Dior 009 unbox',{lineTotalText:'340K'})],{pay:'COD',del:'Chưa giao'}));
+ assert.equal(result.amountVnd,1910000);assert.equal(result.item,'HL Dior 002 + túi hãng + Son Dior 009 unbox');
+});
+
+test('separate COD collection preserves verified product value without inventing a deposit',()=>{
+ const source='Lan\t- Son Dior 009 fullbox + túi 590k (SHIP COD - ĐÃ ĐẶT HÀNG) thu cod 40k túi';
+ const result=parse(draft(source,[item('Son Dior 009 fullbox + túi',{lineTotalText:'590k'})],{balanceText:'thu cod 40k túi',pay:'COD',del:'Chưa giao'}));
+ assert.equal(result.amountVnd,590000);assert.equal(result.priceBasis,'total');assert.match(result.note,/thu cod 40k túi/);
+ assert.match(result.note,/Còn phải thu: 40\.000đ/);assert.doesNotMatch(result.note,/550\.000|Đã cọc/);
+ assert.ok(result.issues.some(value=>value.code==='balance_review'));assert.ok(!result.issues.some(value=>value.code==='inconsistent_total'));
+ const explicitZero='Lan lấy Son 590k, đã cọc 0đ, còn 40k COD';
+ blocked(draft(explicitZero,[item('Son',{lineTotalText:'590k'})],{depositText:'đã cọc 0đ',balanceText:'còn 40k',pay:'COD'}));
+ const omitted=parse(draft(source,[item('Son Dior 009 fullbox + túi',{lineTotalText:'590k'})],{pay:'COD'}));
+ assert.equal(omitted.amountVnd,null);assert.match(omitted.note,/thu cod 40k túi/);
+});
+
+test('unresolved counts and omitted operational notes survive in the final draft fields',()=>{
+ const source='Lan\t2 Son dưỡng ppr 100k (SHIP COD - ĐÃ ĐẶT HÀNG)';
+ const result=parse(draft(source,[item('Son dưỡng ppr',{quantityText:'2',unitPriceText:'100k'})],{pay:'COD',del:'Chưa giao'}));
+ assert.equal(result.amountVnd,null);assert.equal(result.priceBasis,'missing');assert.match(result.note,/2 Son dưỡng ppr 100k/);
+ assert.doesNotMatch(result.note,/Tổng đơn:|100\.000đ =|200\.000/);
+ const omitted=parse(draft(source,[item('Son dưỡng ppr')],{pay:'COD'}));assert.equal(omitted.amountVnd,null);assert.match(omitted.note,/2 Son dưỡng ppr 100k/);
+ const explicit='Lan lấy 2 cây Son thành tiền 100k';
+ const total=parse(draft(explicit,[item('Son',{quantityText:'2 cây',lineTotalText:'thành tiền 100k'})]));
+ assert.equal(total.amountVnd,100000);assert.match(total.note,/2 cây Son thành tiền 100k/);
+ for(const note of ['mai đóng','chưa đóng','đang đóng gói']){
+  const text='Lan\t- Son Dior 024 unbox 340k (SHIP COD - ĐÃ ĐẶT HÀNG) '+note;
+  const parsed=parse(draft(text,[item('Son Dior 024 unbox',{lineTotalText:'340k'})],{pay:'COD',del:'Chưa giao'}));
+  assert.equal(parsed.amountVnd,340000);assert.ok(parsed.note.includes(note));assert.equal(parsed.item,'Son Dior 024 unbox');
+ }
+ for(const note of ['chưa thu COD 40k','không thu COD 40k','sẽ thu COD 40k','mai thu COD 40k','không cần thu COD 40k túi','chưa cần thu COD 40k túi','không muốn thu COD 40k','không phải thu COD 40k','khong can thu COD 40k tui']){
+  const text='Lan lấy Son 590k, '+note;
+  const parsed=parse(draft(text,[item('Son',{lineTotalText:'590k'})],{balanceText:'thu COD 40k',note:'thu COD 40k'}));
+  assert.equal(parsed.amountVnd,null);assert.ok(parsed.note.includes(note));assert.doesNotMatch(parsed.note,/Còn phải thu:|Đã cọc:/);
+  assert.ok(!parsed.note.split('\n').includes('thu COD 40k'));
+ }
 });
 
 test('parentheses become notes and their money cannot become product price',()=>{

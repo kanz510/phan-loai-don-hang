@@ -125,6 +125,8 @@ function importScale(text,multiplier){
 }
 function importMoney(raw){
  const text=normalize(raw).replace(/\s+/g,' ');
+ const compound=text.match(/^(-?\d+)\s*(?:trieu|tr)\s*(\d{1,3})\s*(?:k|nghin|ngan)$/);
+ if(compound)return importScale(compound[1],1000000)+(compound[1].startsWith('-')?-1:1)*importScale(compound[2],1000);
  const million=text.match(/^(-?\d+(?:[.,]\d+)?)\s*(?:trieu|tr)\s*(\d{1,3})?$/);
  if(million)return importScale(million[1],1000000)+(million[2]?importScale('0.'+million[2],1000000)*(million[1].startsWith('-')?-1:1):0);
  const thousand=text.match(/^(-?\d+(?:[.,]\d+)?)\s*(?:k|nghin|ngan)$/);if(thousand)return importScale(thousand[1],1000);
@@ -133,7 +135,7 @@ function importMoney(raw){
 }
 function importMoneyTokens(text){
  // Explicit currency is required. Bare shade codes, phone numbers and quantities are never prices.
- const pattern=/-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr)\s*\d{1,3}(?!\d)|-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr|nghìn|nghin|ngàn|ngan|k)|-?(?:\d{1,3}(?:[., ]\d{3})+|\d+)\s*(?:đồng|dong|vnd|vnđ|₫|đ)/giu;
+ const pattern=/-?\d+\s*(?:triệu|trieu|tr)\s*\d{1,3}\s*(?:nghìn|nghin|ngàn|ngan|k)(?![\p{L}\p{N}])|-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr)\s*\d{1,3}(?!\d)|-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr|nghìn|nghin|ngàn|ngan|k)|-?(?:\d{1,3}(?:[., ]\d{3})+|\d+)\s*(?:đồng|dong|vnd|vnđ|₫|đ)/giu;
  const matches=[];
  for(const match of text.matchAll(pattern)){
   if(/[\p{L}\p{N}.,]$/u.test(text.slice(0,match.index))||/^[\p{L}\p{N}]/u.test(text.slice(match.index+match[0].length)))continue;
@@ -219,7 +221,7 @@ function importTokenRoles(source,token){
 function importTokenNegated(source,token){
  const clause=importClause(source,token.start),previous=importMoneyTokens(source.slice(clause.start,token.start)).at(-1);
  const prefix=importFold(source.slice(previous?clause.start+previous.end:clause.start,token.start));
- return /\b(?:chua|khong|mien|free(?:ship)?|huy|du kien|se coc|can coc|phai coc)\b/.test(prefix);
+ return /\b(?:chua|khong|mien|free(?:ship)?|huy|du kien|se coc|can coc|phai coc|se thu|mai thu)\b/.test(prefix);
 }
 function importUnlabeledCount(clause){
  let text=clause;for(const token of importMoneyTokens(clause).reverse())text=text.slice(0,token.start)+' '.repeat(token.end-token.start)+text.slice(token.end);
@@ -276,16 +278,55 @@ function importVariantGroup(source,items){
  const match=importFold(source).match(new RegExp(list+'\\s*(?:[,;:]\\s*)?(?:moi\\s+(?:cay|sp|san pham|cai|thoi|mon|chai)|don gia)\\b'));
  return !!match;
 }
+function importOperationalNotes(source){
+ // Keep operational instructions even when the model omits them from note.
+ // These are verbatim excerpts, including negation/future tense, not payment facts.
+ const pattern=/(?<![\p{L}\p{N}])(?:(?:(?:chưa|chua|không|khong|sẽ|se|mai|đã|da|đang|dang|cần|can|phải|phai|chỉ|chi|còn|con|muốn|muon)\s+)*(?:thu\s+(?:cod|hộ|ho|nốt|not))|(?:mai|chưa|chua|đang|dang|đã|da)\s+(?:đóng|dong)(?:\s+(?:gói|goi|hàng|hang))?)(?![\p{L}\p{N}])/giu;
+ const notes=[];let coveredUntil=0;
+ for(const match of source.matchAll(pattern)){
+  if(match.index<coveredUntil)continue;
+  const rest=source.slice(match.index),boundary=rest.search(/[;\n]/);
+  coveredUntil=boundary<0?source.length:match.index+boundary;
+  const text=importClean(source.slice(match.index,coveredUntil));if(text)notes.push(text);
+ }
+ return notes;
+}
+function importQuantityNote(source,item,name){
+ // Preserve a bounded source excerpt, rather than deciding whether an unlabeled
+ // price is per item. This also covers a bare count the AI omitted ("2 Son ...").
+ const clause=importClause(source,item.anchor),nameStart=source.toLocaleLowerCase().indexOf(name.toLocaleLowerCase());
+ const minimum=Math.max(clause.start,name&&nameStart>=0?nameStart+name.length:0);
+ let start=item.quantity&&!item.quantity.invalid?item.quantity.start:-1;
+ let end=Math.max(item.end,item.quantity&&!item.quantity.invalid?item.quantity.end:0);
+ if(start<0){
+  const prefix=source.slice(minimum,item.anchor),count='(?:[1-9]\\d{0,3}|một|mot|hai|ba|bốn|bon|tư|tu|năm|nam|sáu|sau|bảy|bay|tám|tam|chín|chin|mười|muoi)',unit='(?:cây|cay|sp|sản phẩm|san pham|cái|cai|chiếc|chiec|hộp|hop|thỏi|thoi|món|mon|bộ|bo|lọ|lo|tuýp|tuyp|chai|túi|tui)';
+  const before=prefix.match(new RegExp('(?<![\\p{L}\\p{N}])(?:'+count+'\\s*(?:'+unit+'\\s*)?(?:[x×]\\s*)?|(?:sl|số lượng|so luong|x|×)\\s*[:=]?\\s*'+count+'\\s*)$','iu'));
+  if(before)start=minimum+before.index;
+  else{
+   const after=source.slice(item.end,clause.end).match(new RegExp('^\\s*(?:[x×]\\s*'+count+'|'+count+'\\s*[x×])(?=\\s|$)','iu'));
+   if(after){start=item.anchor;end=item.end+after[0].length;}
+  }
+ }
+ if(start<minimum||start<0)return '';
+ start=Math.min(start,item.anchor);
+ const nextPrice=importMoneyTokens(source.slice(end,clause.end))[0];
+ if(nextPrice)end+=nextPrice.end;
+ const excerpt=importClean(source.slice(start,end));
+ return excerpt&&!importFold(item.label).includes(importFold(excerpt))?excerpt:'';
+}
 function importV2Draft(raw){
  const stringKeys=IMPORT_V2_DRAFT_KEYS.filter(key=>key!=='items');
  if(!importKeys(raw,IMPORT_V2_DRAFT_KEYS)||stringKeys.some(key=>typeof raw[key]!=='string')||!PAYMENT.includes(raw.pay)||!DELIVERY.includes(raw.del)||raw.sourceText.length>IMPORT_LIMITS.characters||raw.name.length>200||raw.note.length>2000||!Array.isArray(raw.items)||raw.items.length>50||['totalText','depositText','shippingText','discountText','balanceText'].some(key=>raw[key].length>500))throw new HttpError(502,'AI trả về thông tin đơn không hợp lệ.');
  const annotations=importParentheses(raw.sourceText),source=annotations.text,name=importParentheses(raw.name).text;
  if(name&&!importFold(source).includes(importFold(name)))throw new HttpError(502,'AI chưa đối chiếu được tên khách.');
- const issues=[importIssue('ai_review','Em Kem đã hỗ trợ tách đoạn này. Hãy đối chiếu nội dung gốc trước khi thêm.')],noteParts=[...annotations.notes];
+ const issues=[importIssue('ai_review','Em Kem đã hỗ trợ tách đoạn này. Hãy đối chiếu nội dung gốc trước khi thêm.')],noteParts=[...annotations.notes,...importOperationalNotes(source)];
  const issue=(code,message)=>{if(!issues.some(existing=>existing.code===code))issues.push(importIssue(code,message));};
  for(const part of raw.note.split(/\r?\n/).map(importClean).filter(Boolean)){
   if(!importFold(raw.sourceText).includes(importFold(part)))throw new HttpError(502,'AI trả về ghi chú không có trong nội dung gốc.');
-  const parsed=importParentheses(part);noteParts.push(...parsed.notes);if(parsed.text)noteParts.push(parsed.text);
+  const parsed=importParentheses(part);noteParts.push(...parsed.notes);
+  // A shorter AI excerpt must not repeat a source instruction without its
+  // negation ("thu COD ..." inside "không thu COD ...").
+  if(parsed.text&&!noteParts.some(value=>importFold(value).includes(importFold(parsed.text))))noteParts.push(parsed.text);
  }
  const anchors=new Set(),used=new Map();let uncertain=false;
  const ambiguous=message=>{uncertain=true;issue('ambiguous_calculation',message);};
@@ -360,13 +401,18 @@ function importV2Draft(raw){
   const value=BigInt(deposit)+BigInt(balance);if(value<=BigInt(IMPORT_MONEY_MAX))amountVnd=Number(value);
  }
  if(deposit!==null&&amountVnd!==null&&deposit>amountVnd){uncertain=true;issue('inconsistent_total','Tiền cọc lớn hơn tổng đơn. Hãy kiểm tra lại.');}
- if(balance!==null&&amountVnd!==null&&balance!==amountVnd-(deposit??0)){uncertain=true;issue('inconsistent_total','Số tiền còn lại không khớp tổng đơn trừ tiền cọc.');}
+ if(balance!==null&&amountVnd!==null){
+  if(deposit!==null&&balance!==amountVnd-deposit){uncertain=true;issue('inconsistent_total','Số tiền còn lại không khớp tổng đơn trừ tiền cọc.');}
+  else if(deposit===null&&balance!==amountVnd)issue('balance_review','Giá trị đơn và số tiền cần thu khác nhau; chưa có thông tin khoản đã thanh toán. Hãy kiểm tra khoản thu, không cộng vào giá hàng.');
+ }
  if(annotations.unbalanced){uncertain=true;issue('unmatched_parentheses','Có dấu ngoặc chưa khép đúng. Hãy kiểm tra nội dung gốc.');}
  const item=items.map(value=>value.label).join(' + ');if(item.length>1000)throw new HttpError(502,'Tên sản phẩm sau khi tách quá dài.');
  if(!name)issue('missing_name','Vui lòng nhập tên khách.');
  if(!item)issue('missing_item','Vui lòng nhập tên sản phẩm.');
  if(uncertain||!importValidAmount(amountVnd)||!item)amountVnd=null;
  if(amountVnd===null)issue('missing_price','Chưa xác minh được thành tiền từ nội dung gốc. Vui lòng bổ sung.');
+ for(const value of items)if(amountVnd===null||!value.count){const excerpt=importQuantityNote(source,value,name);if(excerpt)noteParts.push(excerpt);}
+ if(amountVnd===null)for(const evidence of Object.values(roles))if(evidence&&!evidence.invalid&&!noteParts.some(value=>importFold(value).includes(importFold(evidence.excerpt))))noteParts.push(evidence.excerpt);
  const vnd=value=>new Intl.NumberFormat('vi-VN').format(value)+'đ';
  const calculated=amountVnd!==null&&(items.length>1||items.some(value=>value.count>1)||deposit!==null||shipping||discount||balance!==null);
  if(calculated){
@@ -379,7 +425,7 @@ function importV2Draft(raw){
  const note=[...new Map(noteParts.map(part=>[importFold(part),part])).values()].join('\n');if(note.length>2000)throw new HttpError(502,'Ghi chú sau khi tách quá dài. Hãy chia nhỏ đoạn đơn.');
  const statusText=source+' '+annotations.notes.filter(part=>!/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(importFold(part))).join(' ');
  const pay=deposit!==null&&/\bcod\b/.test(importFold(statusText))?'COD':importStatus(raw.pay,statusText,'pay');
- return {sourceText:raw.sourceText,name,item,amountVnd,candidateAmountVnd:amountVnd,priceBasis:amountVnd!==null?'total':items.some(value=>value.unit)?'unit':'missing',pay,del:importStatus(raw.del,statusText,'del'),note,issues};
+ return {sourceText:raw.sourceText,name,item,amountVnd,candidateAmountVnd:amountVnd,priceBasis:amountVnd!==null?'total':items.some(value=>value.unit&&!value.unit.invalid)?'unit':'missing',pay,del:importStatus(raw.del,statusText,'del'),note,issues};
 }
 export function validateImportOutput(output,segments){
  if(!Object.hasOwn(output||{},'schemaVersion'))return validateLegacyImportOutput(output,segments);
@@ -401,8 +447,11 @@ const IMPORT_SYSTEM=`Bạn tách đơn bán mỹ phẩm từ dữ liệu ngườ
 Mỗi segment trả đúng id, đúng một lần. drafts đúng thứ tự; sourceText là nguyên văn đoạn liên tục của đúng MỘT đơn, gồm hết tên, hàng, giá và ghi chú. Không gộp khách, không bỏ đơn. Không hiểu thì drafts:[].
 Mỗi draft đủ các khóa: sourceText,name,items,totalText,depositText,shippingText,discountText,balanceText,pay,del,note. name nguyên văn tên khách; mọi ngoặc () chuyển vào note, kể cả tài khoản mạng xã hội. note chỉ các trích dẫn nguyên văn, mỗi phần một dòng. Mọi phần tiền trong ngoặc chỉ là ghi chú, không dùng để tính.
 items là danh sách TẤT CẢ sản phẩm. Mỗi item đủ parts,quantityText,unitPriceText,lineTotalText. parts là các mảnh tên sản phẩm nguyên văn theo thứ tự, không giá, không dấu - đầu dòng, không tự sửa tên. Ví dụ "Dior 029 và 009 mỗi cây 340k" thành hai item parts:["Dior","029"] và ["Dior","009"], cả hai unitPriceText:"mỗi cây 340k", quantityText:"",lineTotalText:"". Không nhân số lượng hoặc cộng tiền; chương trình sẽ tính.
+Một nhóm hàng/phụ kiện ghi chung một giá là MỘT item, giữ nguyên nhóm trong parts. Ví dụ "Son Dior 029 unbox + túi 380K - Son Dior 009 fullbox 550k" thành hai item parts:["Son Dior 029 unbox + túi"],lineTotalText:"380K" và parts:["Son Dior 009 fullbox"],lineTotalText:"550k"; không tách túi thành sản phẩm không giá. "HL Dior 002 + túi hãng 1tr570K" giữ lineTotalText:"1tr570K" nguyên vẹn.
 quantityText trích nguyên văn số lượng cùng đơn vị, như "2 cây", "hai chai", "sl 2", hoặc "x2"; không rõ để "". unitPriceText phải trích cả nhãn đơn giá/mỗi cây hoặc /cây và tiền, như "340k/cây", "mỗi cây 340k". lineTotalText là thành tiền của RIÊNG sản phẩm đó đã ghi, như "túi 50k" hoặc "50k". Nếu có nhiều món nhưng giá không rõ đơn giá hay tổng thì để các giá "". Không lấy mã màu, dung tích, điện thoại làm giá. Không tự suy ra giá còn thiếu.
+Giữ các ghi chú ngoài ngoặc như "mai đóng", "chưa đóng", "thu cod 40k túi" nguyên văn trong note. Nếu "2 Son dưỡng ppr 100k" chưa rõ đơn giá hay tổng, giữ cả cụm đó trong note; không bỏ số 2 và không tự khẳng định 100k là mỗi sản phẩm.
 totalText,depositText,shippingText,discountText,balanceText đều là trích dẫn nguyên văn có NHÃN VAI TRÒ + đúng một số tiền có đơn vị ở ngoài ngoặc, không phải số tự tính. Ví dụ totalText:"tổng 730k",depositText:"đã cọc 200k",shippingText:"ship 30k",discountText:"giảm 20k",balanceText:"còn 530k". Không có thì "". Phải xác định vai trò cho TẤT CẢ số tiền; không bỏ tiền cọc, phí hay sản phẩm phụ. Tổng là giá trị cả đơn trước khi trừ cọc; tiền cọc là tiền đã nhận, không phải giảm giá. Nếu chưa rõ vai trò thì giữ trong note, không đoán. Không dùng một số tiền cho hai vai trò; chỉ các sản phẩm nằm trong danh sách rõ ràng mới được dùng chung đơn giá.
+"Son 590k, thu cod 40k túi" có giá hàng lineTotalText:"590k" và khoản thu balanceText:"thu cod 40k túi"; depositText:"" vì chưa có thông tin cọc. Không cộng tiền thu COD vào giá trị đơn hoặc tự suy ra khoản đã trả.
 Ví dụ sourceText:"Lan lấy 2 cây Dior 029 giá 340k/cây, thêm túi 50k, cọc 200k, mai ship COD." => name:"Lan",items:[{parts:["Dior 029"],quantityText:"2 cây",unitPriceText:"340k/cây",lineTotalText:""},{parts:["túi"],quantityText:"",unitPriceText:"",lineTotalText:"50k"}],totalText:"",depositText:"cọc 200k",shippingText:"",discountText:"",balanceText:"",pay:"COD",del:"Chưa rõ",note:"mai ship COD". Giữ nguyên toàn bộ sourceText. Chương trình tự ra tổng 730000, cọc 200000, còn 530000; bạn KHÔNG ghi các số tự tính này.
 pay chỉ Chưa rõ, CK, COD, Tiền mặt, Chưa thanh toán; del chỉ Chưa rõ, Đã giao, Chưa giao, Đã hủy. Chỉ chọn trạng thái có bằng chứng. Có cọc CK nhưng phần còn lại COD thì pay COD. SHIP COD - ĐÃ ĐẶT HÀNG trong ngoặc vẫn vào note và xác định COD, Chưa giao. Tối đa 100 đơn tổng cộng. Không thêm trường nào khác.`;
 async function readImportResponse(response){

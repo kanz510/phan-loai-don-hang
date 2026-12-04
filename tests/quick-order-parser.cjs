@@ -392,4 +392,91 @@ test('V5 extracts product variants, descriptions, adjustments, deposit and COD f
 test('V5 calculates only explicit and internally consistent money roles', () => {
   for (const [source, expected] of [["Lan lấy son 340k, bớt 20k, ship 30k, cọc 100k, còn lại COD",350000],["Lan lấy son 340k, kem 150k, free ship, tổng 490k",490000],["Lan lấy son 340k, giảm 400k",null],["Lan lấy son 340k, ship 30k, ship 20k",null],["Lan lấy son 340k, cọc 500k",null],["Lan lấy son 340k, ship 30k, tổng 360k",null],["Lan lấy son 340k, cọc 100k, còn lại COD 200k",null],["Lan lấy son 340k, thêm kem chưa rõ giá, ship 30k",null],["Lan lấy 3 son Dior màu 001 và 029 đồng giá 340k/cây, ship 30k",null],["Lan lấy 2 son Dior 340k/cây, giảm 20k",660000],["Lan lấy son Dior 029 đồng giá 340k",340000]]) assert.equal(one(source).amountVnd, expected, source);
 });
+
+test('inline priced bundles sum exactly without splitting shared-price accessories', () => {
+  const cases = [
+    ['Son Dior 029 unbox + túi 380K - Son Dior 009 fullbox 550k', 930000, 'Son Dior 029 unbox + túi + Son Dior 009 fullbox'],
+    ['HL Dior 002 + túi hãng 1tr570K - Son Dior 009 unbox 340K', 1910000, 'HL Dior 002 + túi hãng + Son Dior 009 unbox'],
+    ['Lăn gót chân 140k - Đậu đỏ 70k - Má hồng Nars 380k - son dưỡng Ppr 50k', 640000, 'Lăn gót chân + Đậu đỏ + Má hồng Nars + son dưỡng Ppr'],
+    ['Son A-B 100k - Son A-B 100k', 200000, 'Son A-B + Son A-B']
+  ];
+  for (const [products, amount, item] of cases) {
+    const source = 'Lan\t- ' + products + ' (SHIP COD - ĐÃ ĐẶT HÀNG)';
+    const row = one(source);
+    assert.equal(row.amountVnd, amount, source);
+    assert.equal(row.item, item);
+    assert.equal(row.sourceText, source);
+    assert.equal(row.pay, 'COD');
+    assert.equal(row.del, 'Chưa giao');
+    assert.deepEqual(codes(row), ['calculated_total']);
+    assert.match(row.note, /Tổng đơn:/);
+  }
+  const singleBundle = one('Lan\t- Son YSL 11 - túi 730K (SHIP COD - ĐÃ ĐẶT HÀNG)');
+  assert.equal(singleBundle.amountVnd, 730000);
+  assert.equal(singleBundle.item, 'Son YSL 11 - túi');
+  assert.equal(singleBundle.issues.length, 0);
+});
+
+test('inline separators never turn unpriced products, unit prices or financial roles into an order total', () => {
+  for (const products of [
+    'Son 380k - túi chưa có giá', 'Son 380k - túi',
+    'Son 380k - cọc 100k', 'Son 380k - giảm 40k', 'Son 380k - ship 30k',
+    '2 Son 100k - túi 40k', 'hai Son 100k - túi 40k',
+    'Son 100k/cây - túi 40k', 'Son 380k - Kem 0.0001k',
+    'Son 380k - Kem 340k - tổng 720k', 'Son 380k - Kem -40k',
+    'Son 590k thu COD 40k - kem chưa có giá', 'Son 590k thu COD 40k + kem',
+    'Son 590k thu COD 40k thêm kem', 'Son 590k thu COD 40k túi chưa có giá'
+  ]) {
+    const row = one('Lan\t' + products);
+    assert.equal(row.amountVnd, null, products);
+    assert.ok(codes(row).includes('missing_price'), products);
+    assert.ok(codes({...row, reviewed: true}).includes('missing_price'), products);
+  }
+});
+
+test('packing instructions outside parentheses become notes on the existing order', () => {
+  for (const suffix of ['mai đóng', 'chưa đóng', 'ngày mai đóng hàng', 'chua dong']) {
+    for (const separator of [' ', '\n']) {
+      const row = one('Lan (Thread demo)\t- Son Dior 024 unbox 340k (SHIP COD - ĐÃ ĐẶT HÀNG)' + separator + suffix);
+      assert.equal(row.name, 'Lan');
+      assert.equal(row.item, 'Son Dior 024 unbox');
+      assert.equal(row.amountVnd, 340000);
+      assert.ok(row.note.split('\n').includes(suffix), suffix);
+      assert.equal(row.issues.length, 0);
+    }
+  }
+  const many = one('Lan\t- Son 100k - Kem 200k (SHIP COD) chưa đóng');
+  assert.equal(many.amountVnd, 300000);
+  assert.equal(many.item, 'Son + Kem');
+  assert.match(many.note, /chưa đóng/);
+  const natural = one('Lan mua Son 340k mai đóng');
+  assert.equal(natural.name, 'Lan');
+  assert.equal(natural.item, 'Son');
+  assert.equal(natural.note, 'mai đóng');
+});
+
+test('COD collection is retained separately from the known product total, including zero and negation', () => {
+  for (const instruction of ['thu cod 40k túi', 'thu COD 0đ', 'chưa thu COD 40k', 'không thu COD 40k', 'không cần thu COD 40k túi', 'chưa cần thu COD 40k túi', 'không muốn thu COD 40k']) {
+    for (const separator of [' ', '\n']) {
+      const row = one('Lan\t- Son Dior 009 fullbox + túi 590k (SHIP COD - ĐÃ ĐẶT HÀNG)' + separator + instruction);
+      assert.equal(row.amountVnd, 590000, instruction);
+      assert.equal(row.item, 'Son Dior 009 fullbox + túi');
+      assert.ok(row.note.split('\n').includes(instruction));
+      assert.deepEqual(codes(row), ['balance_review']);
+      assert.ok(!/Đã cọc|Đã thanh toán|550\.000/.test(row.note));
+    }
+  }
+});
+
+test('unlabeled multiple-item price remains ambiguous with the quantity preserved', () => {
+  for (const product of ['2 Son dưỡng ppr', 'hai Son dưỡng ppr']) {
+    const row = one('Lan\t' + product + ' 100k (SHIP COD - ĐÃ ĐẶT HÀNG)');
+    assert.equal(row.item, product);
+    assert.equal(row.amountVnd, null);
+    assert.equal(row.candidateAmountVnd, 100000);
+    assert.equal(row.priceBasis, 'missing');
+    assert.ok(codes(row).includes('ambiguous_price_scope'));
+    assert.equal(Object.hasOwn(row, 'quantity'), false);
+  }
+});
 console.log('\n' + checks + ' parser checks passed.');
