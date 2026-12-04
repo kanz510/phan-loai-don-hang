@@ -103,6 +103,8 @@
 
   function moneyValue(raw) {
     const text = fold(raw);
+    const compound = text.match(/^(-?\d+)\s*(?:trieu|tr)\s*(\d{1,3})\s*(?:k|nghin|ngan)$/);
+    if (compound) return Number(compound[1]) * 1000000 + (compound[1].startsWith('-') ? -1 : 1) * Number(compound[2]) * 1000;
     const million = text.match(/^(-?\d+(?:[.,]\d+)?)\s*(?:trieu|tr)\s*(\d{1,3})?$/);
     if (million) {
       const base = scaleDecimal(million[1], 1000000);
@@ -117,7 +119,7 @@
   function findMoney(text, allowBare) {
     // Units are mandatory in free text except explicitly grouped VND. This keeps
     // color numbers, sizes, quantities, SPF values and phone numbers out of money.
-    const pattern = /-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr)\s*\d{1,3}(?!\d)|-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr|nghìn|nghin|ngàn|ngan|k)|-?(?:\d{1,3}(?:[., ]\d{3})+|\d+)\s*(?:đồng|dong|vnd|vnđ|₫|đ)|-?\d{1,3}(?:[.,]\d{3})+/giu;
+    const pattern = /-?\d+\s*(?:triệu|trieu|tr)\s*\d{1,3}\s*(?:nghìn|nghin|ngàn|ngan|k)(?![\p{L}\p{N}])|-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr)\s*\d{1,3}(?!\d)|-?\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr|nghìn|nghin|ngàn|ngan|k)|-?(?:\d{1,3}(?:[., ]\d{3})+|\d+)\s*(?:đồng|dong|vnd|vnđ|₫|đ)|-?\d{1,3}(?:[.,]\d{3})+/giu;
     const matches = [];
     for (const match of String(text).matchAll(pattern)) {
       const before = text.slice(0, match.index);
