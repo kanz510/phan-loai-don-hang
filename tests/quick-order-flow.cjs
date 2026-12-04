@@ -24,6 +24,27 @@ test('the five approved examples and duplicate-only issues stay local; unit pric
   assert.equal(flow.aiCandidates(local('An\tSon 340k\nAn\tSon 340k')).segments.length, 0);
 });
 
+test('clear inline groups stay local while missing or ambiguous prices alone reach AI', () => {
+  const drafts = local([
+    'Lan\t- Son Dior 029 unbox + túi 380K - Son Dior 009 fullbox 550k (SHIP COD - ĐÃ ĐẶT HÀNG)',
+    'Hà\t- HL Dior 002 + túi hãng 1tr570K - Son Dior 009 unbox 340K (SHIP COD - ĐÃ ĐẶT HÀNG)',
+    'Minh\t- Lăn gót chân 140k - Đậu đỏ 70k - Má hồng Nars 380k - son dưỡng Ppr 50k (SHIP COD - ĐÃ ĐẶT HÀNG) chưa đóng',
+    'Tú\t- Son Dior 009 fullbox + túi 590k (SHIP COD - ĐÃ ĐẶT HÀNG) thu cod 40k túi',
+    'Vy\t- Son Dior 024 unbox 340k (SHIP COD - ĐÃ ĐẶT HÀNG) mai đóng',
+    'Hạnh\t2 Son dưỡng ppr 100k (SHIP COD - ĐÃ ĐẶT HÀNG)',
+    'Bình\t- Son Dior 009 unbox - túi (SHIP COD - ĐÃ ĐẶT HÀNG)',
+    'Bình\t- Kem dưỡng EM 30ml 225K (SHIP COD - ĐÃ ĐẶT HÀNG)'
+  ].join('\n'));
+  assert.equal(drafts.length, 8);
+  assert.deepEqual(drafts.map(draft => draft.amountVnd), [930000, 1910000, 640000, 590000, 340000, null, null, 225000]);
+  assert.deepEqual(flow.aiCandidates(drafts).segments.map(segment => segment.id), [drafts[5].id, drafts[6].id]);
+  assert.match(drafts[2].note, /chưa đóng/);
+  assert.match(drafts[3].note, /thu cod 40k túi/);
+  assert.match(drafts[4].note, /mai đóng/);
+  assert.doesNotMatch(drafts[4].item, /mai đóng/);
+  assert.match(drafts[5].item + '\n' + drafts[5].note, /\b2\b/);
+});
+
 test('verified arithmetic and source-grounded warnings survive the AI merge without making candidates into totals', () => {
   const drafts = local('Hoa lấy 2 son mỗi cây 340k; cọc 200k rồi nha');
   const requested = flow.aiCandidates(drafts).segments;
@@ -45,6 +66,81 @@ test('verified arithmetic and source-grounded warnings survive the AI merge with
   assert.ok(missing.drafts[0].issues.some(issue => issue.code === 'ambiguous_calculation'));
   assert.ok(missing.drafts[0].issues.some(issue => issue.code === 'unaccounted_money'));
   assert.ok(parser.validateDraft({ ...missing.drafts[0], reviewed: true }).some(issue => issue.code === 'missing_price'));
+});
+
+test('validated COD collection and unresolved quantities survive AI merge into editable order fields', async () => {
+  const { validateImportOutput } = await import('../supabase/functions/order-chat/core.mjs');
+  const item = (name, lineTotalText) => ({ parts: [name], quantityText: '', unitPriceText: '', lineTotalText });
+  const cases = [
+    {
+      sourceText: 'Lan lấy Son Dior 009 fullbox + túi 590k; thu COD 40k túi',
+      name: 'Lan', items: [item('Son Dior 009 fullbox + túi', '590k')], balanceText: 'thu COD 40k túi',
+      verify(draft) {
+        assert.equal(draft.amountVnd, 590000);
+        assert.match(draft.note, /thu COD 40k túi/);
+        assert.doesNotMatch(draft.note, /Đã cọc|550[.,]000/);
+        assert.ok(draft.issues.some(issue => issue.code === 'balance_review'));
+        assert.deepEqual(parser.validateDraft({ ...draft, reviewed: true }), []);
+        const row = flow.snapshotRows([{ ...draft, importId: randomUUID(), commissionVnd: 0 }])[0];
+        assert.equal(row.price, 590);
+        assert.equal(row.note, draft.note);
+      }
+    },
+    {
+      sourceText: 'Hoa lấy 2 Son dưỡng ppr 100k (SHIP COD - ĐÃ ĐẶT HÀNG)',
+      name: 'Hoa', items: [item('Son dưỡng ppr', '100k')], balanceText: '',
+      verify(draft) {
+        assert.equal(draft.amountVnd, null);
+        assert.equal(draft.priceBasis, 'missing');
+        assert.match(draft.item + '\n' + draft.note, /\b2\b/);
+        const issues = parser.validateDraft({ ...draft, reviewed: true });
+        assert.ok(issues.some(issue => issue.code === 'missing_price'));
+        assert.ok(issues.every(issue => !issue.message.includes('Đoạn này ghi giá mỗi sản phẩm')));
+      }
+    }
+  ];
+  for (const entry of cases) {
+    const drafts = local(entry.sourceText);
+    // Exercise the server/client contract independently of whether a newer
+    // local parser can already resolve this particular spelling.
+    const requested = drafts.map(({ id, sourceText }) => ({ id, sourceText }));
+    assert.equal(requested.length, 1);
+    const raw = {
+      sourceText: entry.sourceText, name: entry.name, items: entry.items,
+      totalText: '', depositText: '', shippingText: '', discountText: '', balanceText: entry.balanceText,
+      pay: 'COD', del: 'Chưa rõ', note: ''
+    };
+    const response = validateImportOutput({ schemaVersion: 2, segments: [{ id: drafts[0].id, drafts: [raw] }] }, requested);
+    const merged = flow.mergeAI(drafts, requested, response);
+    assert.equal(merged.replaced, 1);
+    entry.verify(merged.drafts[0]);
+  }
+});
+
+test('AI splitting one segment keeps quantity and operational notes scoped to each same-name order', async () => {
+  const { validateImportOutput } = await import('../supabase/functions/order-chat/core.mjs');
+  const first = 'Lan lấy 2 Son dưỡng ppr 100k (IG lan1)';
+  const second = 'Lan lấy Kem EM 225k (FB lan2) mai đóng';
+  const sourceText = first + '\n' + second;
+  const original = { ...local(first)[0], sourceText, note: 'IG lan1\nFB lan2' };
+  const requested = [{ id: original.id, sourceText }];
+  const raw = (source, item, price) => ({
+    sourceText: source, name: 'Lan', items: [{ parts: [item], quantityText: '', unitPriceText: '', lineTotalText: price }],
+    totalText: '', depositText: '', shippingText: '', discountText: '', balanceText: '', pay: 'Chưa rõ', del: 'Chưa rõ', note: ''
+  });
+  const response = validateImportOutput({ schemaVersion: 2, segments: [{ id: original.id,
+    drafts: [raw(first, 'Son dưỡng ppr', '100k'), raw(second, 'Kem EM', '225k')]
+  }] }, requested);
+  const merged = flow.mergeAI([original], requested, response).drafts;
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].amountVnd, null);
+  assert.match(merged[0].note, /IG lan1/);
+  assert.match(merged[0].item + '\n' + merged[0].note, /\b2\b/);
+  assert.doesNotMatch(merged[0].note, /FB lan2|mai đóng/);
+  assert.equal(merged[1].amountVnd, 225000);
+  assert.match(merged[1].note, /FB lan2/);
+  assert.match(merged[1].note, /mai đóng/);
+  assert.doesNotMatch(merged[1].note, /IG lan1|Son dưỡng ppr/);
 });
 
 test('only failed source segments are sent, with a bounded request rather than repeated AI calls', () => {
