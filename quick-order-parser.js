@@ -126,6 +126,8 @@
       const after = text.slice(match.index + match[0].length);
       // A decimal match inside an SKU, phone, size or longer number is invalid.
       if (/[\p{L}\p{N}.,]$/u.test(before) || /^[\p{L}\p{N}]/u.test(after)) continue;
+      // A shade followed by "đồng giá" is not a VND amount.
+      if (/dong$/.test(fold(match[0])) && /^gia\b/.test(fold(after))) continue;
       const digits = match[0].replace(/\D/g, '');
       if (/^0\d{8,10}$/.test(digits) && !/(?:k|tr|đ|₫|vnd|ngh|ngà)/iu.test(match[0])) continue;
       matches.push({ raw: match[0], index: match.index, length: match[0].length, amount: moneyValue(match[0]) });
@@ -334,68 +336,113 @@
     return matches.length === 1 && matches[0].raw.trim() === s &&
       Number.isSafeInteger(matches[0].amount) && matches[0].amount >= 0 ? matches[0].amount : null;
   }
+  // V5: extract explicit financial roles, then calculate using integer VND.
+  // Unknown or contradictory clauses fall through to AI/manual review.
   function calculatedOrder(source, index) {
     const annotations = extractParenthetical(source);
     if (annotations.unbalanced || /[\n\t|]/.test(source)) return null;
-    // Sentence-ending punctuation is not part of a price or delivery instruction.
     const natural = naturalOrder(annotations.text.replace(/[.!?。！？]+\s*$/u, '').trim());
-    if (!natural || /\s+(?:mua|lấy|lay|đặt|dat|chốt|chot|order)\s+/iu.test(natural.item)) return null;
+    if (!natural) return null;
     const parts = []; let partStart = 0;
     for (let i = 0; i < natural.item.length; i++) {
       const c = natural.item[i];
-      // A decimal comma in 1,5tr belongs to the money token, not a new clause.
-      if (c === ';' || (c === ',' && !(/\d/.test(natural.item[i - 1] || '') && /\d/.test(natural.item[i + 1] || '')))) {
-        parts.push(clean(natural.item.slice(partStart, i))); partStart = i + 1;
+      if (c === ';' || (c === ',' && !(/\d/.test(natural.item[i-1]||'') && /\d/.test(natural.item[i+1]||'')))) {
+        parts.push(clean(natural.item.slice(partStart,i))); partStart=i+1;
       }
     }
     parts.push(clean(natural.item.slice(partStart)));
-    if (parts.length < 2 || parts.some(p => !p)) return null;
-    const first = parts.shift();
-    const same = first.match(/^(.+?)\s+(\d{2,4})\s+và\s+(\d{2,4})\s+mỗi\s+(?:cây|thỏi|chai|lọ|hộp|cái|chiếc|sản phẩm)\s+(.+)$/iu);
-    const amountAndItem = value => {
-      const tokens = findMoney(value, false);
-      if (tokens.length !== 1 || clean(value.slice(tokens[0].index + tokens[0].length))) return null;
-      const item = clean(value.slice(0, tokens[0].index)).replace(/\s+(?:giá|tổng|thành tiền)$/iu, '');
-      if (!item || /^(?:khách|chị|anh|bé|cô|em)\s+/iu.test(item) ||
-          (hasMultipleQuantity(value) && !hasExplicitTotal(value)) || isUnitPrice(value)) return null;
-      const amount = explicitMoney(tokens[0].raw);
-      return amount === null ? null : { item, amount };
-    };
-    let rows;
-    if (same) {
-      const amount = explicitMoney(same[4]);
-      if (amount === null || same[2] === same[3] || hasMultipleQuantity(same[1])) return null;
-      rows = [{item: clean(same[1]) + ' ' + same[2], amount}, {item: clean(same[1]) + ' ' + same[3], amount}];
-    } else {
-      const row = amountAndItem(first);
-      if (!row) return null;
-      rows = [row];
+    if (parts.length < 2 || parts.some(p=>!p)) return null;
+    const rows=[], statusesText=[];
+    let deposit=null, discount=null, shipping=null, stated=null, statedCOD=null, financeStarted=false;
+    const unit='(?:cây|thỏi|chai|lọ|hộp|cái|chiếc|sản phẩm|sp|tuýp|bộ)';
+    function readProduct(value) {
+      if (/\s+(?:mua|lấy|lay|đặt|dat|chốt|chot|order)\s+/iu.test(value) ||
+          /^(?:khách|chị|anh|bé|cô|em|cọc|ship|giảm|bớt|tổng|thành tiền|còn|phí|đã|chưa)\s/iu.test(value)) return null;
+      const tokens=findMoney(value,false);
+      if (tokens.length!==1) return null;
+      const token=tokens[0],amount=explicitMoney(token.raw);
+      if (amount===null) return null;
+      let item=clean(value.slice(0,token.index)),suffix=clean(value.slice(token.index+token.length));
+      const unitSuffix=new RegExp('^/\\s*'+unit+'$','iu').test(suffix);
+      const same=item.match(/^(.+?)\s+(\d{2,4})\s+và\s+(\d{2,4})\s+(?:mỗi\s+(?:cây|thỏi|chai|lọ|hộp|cái|chiếc|sản phẩm|sp)|đồng\s+giá)$/iu);
+      if (same) {
+        const counted=same[1].match(/^([1-9]\d*)\s+(.+)$/u);
+        if (same[2]===same[3] || (suffix&&!unitSuffix)) return null;
+        let base=same[1];
+        if (counted) {
+          if (Number(counted[1])!==2 || !unitSuffix) return null;
+          base=counted[2];
+        }
+        if (hasMultipleQuantity(base)) return null;
+        base=clean(base.replace(/\s+màu$/iu,''));
+        if (!base) return null;
+        return [{item:base+' '+same[2],amount},{item:base+' '+same[3],amount}];
+      }
+      const count=item.match(/^([1-9]\d*)\s+(.+)$/u);
+      if (unitSuffix && count && hasMultipleQuantity(item)) {
+        const n=Number(count[1]),total=n*amount;
+        if (!Number.isSafeInteger(total)||total>MAX_AMOUNT_VND||n>10000||/\bvà\b|\+/iu.test(count[2])) return null;
+        return [{item:clean(count[2])+' x'+n,amount:total}];
+      }
+      if (isUnitPrice(value)||(hasMultipleQuantity(value)&&!hasExplicitTotal(value))) return null;
+      if (suffix&&!/^(?:loại|size|dung tích)\s+\d+(?:[.,]\d+)?\s*(?:ml|g|kg|l)$/iu.test(suffix)) return null;
+      item=clean(item.replace(/\s+(?:giá|tổng|thành tiền)$/iu,''));
+      if (!item||/\b(?:và|thêm)\b|\+/iu.test(item)) return null;
+      return [{item:item+(suffix?' '+suffix:''),amount}];
     }
-    let deposit = null, deliveryNote = '';
-    for (const part of parts) {
-      const extra = part.match(/^thêm\s+(.+)$/iu);
-      const prepaid = part.match(/^(?:đã\s+)?cọc\s+(.+?)(?:\s+rồi)?$/iu);
-      if (extra && deposit === null && !deliveryNote) {
-        const row = amountAndItem(extra[1]); if (!row) return null;
-        rows.push(row);
-      } else if (prepaid && deposit === null && !deliveryNote) {
-        deposit = explicitMoney(prepaid[1]); if (deposit === null) return null;
-      } else if (!deliveryNote && /^(?:(?:mai|ngày mai|hôm nay|tối nay)\s+)?(?:ship|gửi|giao)\s+COD$/iu.test(part)) {
-        deliveryNote = part;
-      } else return null;
+    for (let i=0;i<parts.length;i++) {
+      const part=parts[i];let match;
+      if ((match=part.match(/^(?:khách\s+)?(?:đã\s+)?cọc\s+(.+?)(?:\s+rồi)?$/iu))) {
+        if (!rows.length||deposit!==null||(deposit=explicitMoney(match[1]))===null) return null;
+        financeStarted=true;
+      } else if ((match=part.match(/^(?:giảm(?:\s+giá)?|bớt)(?:\s+(?:cho\s+)?khách)?\s+(.+)$/iu))) {
+        if (!rows.length||discount!==null||(discount=explicitMoney(match[1]))===null) return null;
+        financeStarted=true;
+      } else if ((match=part.match(/^(?:phí\s+ship|tiền\s+ship|ship|phí\s+vận\s+chuyển)\s+(.+)$/iu))&&explicitMoney(match[1])!==null) {
+        if (!rows.length||shipping!==null) return null;
+        shipping=explicitMoney(match[1]);financeStarted=true;
+      } else if (/^(?:miễn phí ship|free ship|freeship)$/iu.test(part)) {
+        if (!rows.length||shipping!==null) return null;
+        shipping=0;financeStarted=true;
+      } else if ((match=part.match(/^(?:tổng(?:\s+(?:tiền|đơn|cộng))?|thành tiền)\s*[:：]?\s*(.+)$/iu))) {
+        if (!rows.length||stated!==null||(stated=explicitMoney(match[1]))===null) return null;
+        financeStarted=true;
+      } else if ((match=part.match(/^(?:phần\s+)?còn\s+(?:lại|thu|phải thu)\s+COD(?:\s+(.+))?$/iu))) {
+        if (!rows.length||statusesText.some(x=>/\bcod\b/i.test(x))) return null;
+        if (match[1]&&(statedCOD=explicitMoney(match[1]))===null) return null;
+        statusesText.push(part);financeStarted=true;
+      } else if (statusOnly(part)||/^(?:hàng\s+)?đã\s+đặt(?:\s+hàng)?$/iu.test(part)||
+          /^(?:(?:mai|ngày mai|hôm nay|tối nay)\s+)?(?:ship|gửi|giao)\s+COD$/iu.test(part)) {
+        if (!rows.length) return null;
+        statusesText.push(/^(?:hàng\s+)?đã\s+đặt(?:\s+hàng)?$/iu.test(part)?'Đã đặt hàng':part);
+        financeStarted=true;
+      } else {
+        if (financeStarted) return null;
+        const product=clean(part.replace(/^thêm\s+/iu,''));
+        if (i&&product===part&&!/^(?:son|kem|serum|phấn|nước hoa|sữa rửa mặt|tẩy trang|mặt nạ)\s+/iu.test(product)) return null;
+        const extracted=readProduct(product);
+        if (!extracted) return null;
+        rows.push(...extracted);
+      }
     }
-    if (rows.length < 2 && deposit === null) return null;
-    const total = rows.reduce((sum, row) => sum + row.amount, 0);
-    if (!Number.isSafeInteger(total) || total > MAX_AMOUNT_VND || (deposit !== null && deposit > total)) return null;
-    const fmt = v => new Intl.NumberFormat('vi-VN').format(v) + 'đ';
-    const note = annotations.notes.concat([rows.map(row => row.item + ': ' + fmt(row.amount)).join(' + ') + ' = ' + fmt(total)]);
-    if (deposit !== null) note.push('Đã cọc: ' + fmt(deposit), 'Còn phải thu: ' + fmt(total - deposit));
-    if (deliveryNote) note.push(deliveryNote);
-    const statuses = getStatuses(deliveryNote + ' ' + annotations.notes.filter(n => !/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(fold(n))).join(' '));
-    const draft = {id:'quick-draft-' + (index + 1), sourceText:source, name:natural.name, item:rows.map(row => row.item).join(' + '),
-      amountVnd:total, candidateAmountVnd:total, priceBasis:'total', pay:statuses.pay, del:statuses.del,
-      note:note.join('\n'), issues:[issue('calculated_total','Thành tiền được tính từ các giá ghi rõ. Kiểm tra phép tính trong ghi chú trước khi thêm.'), ...statuses.issues]};
-    draft.issues = validateDraft(draft);
+    if (!rows.length||(rows.length<2&&deposit===null&&discount===null&&shipping===null&&stated===null)) return null;
+    const subtotal=rows.reduce((sum,row)=>sum+BigInt(row.amount),0n);
+    const totalBig=subtotal-BigInt(discount??0)+BigInt(shipping??0);
+    if (subtotal>BigInt(MAX_AMOUNT_VND)||totalBig<0n||totalBig>BigInt(MAX_AMOUNT_VND)||(discount!==null&&BigInt(discount)>subtotal)) return null;
+    const total=Number(totalBig),remaining=total-(deposit??0);
+    if (remaining<0||(stated!==null&&stated!==total)||(statedCOD!==null&&statedCOD!==remaining)) return null;
+    const fmt=v=>new Intl.NumberFormat('vi-VN').format(v)+'đ';
+    const note=annotations.notes.concat([rows.map(row=>row.item+': '+fmt(row.amount)).join(' + ')+' = '+fmt(Number(subtotal))]);
+    if (discount!==null) note.push('Giảm giá: '+fmt(discount));
+    if (shipping!==null) note.push('Phí ship: '+fmt(shipping));
+    if (discount!==null||shipping!==null) note.push('Tổng đơn: '+fmt(total));
+    if (deposit!==null) note.push('Đã cọc: '+fmt(deposit),'Còn phải thu: '+fmt(remaining));
+    note.push(...statusesText);
+    const statuses=getStatuses(statusesText.concat(annotations.notes.filter(n=>!/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(fold(n)))).join(' '));
+    const draft={id:'quick-draft-'+(index+1),sourceText:source,name:natural.name,item:rows.map(row=>row.item).join(' + '),
+      amountVnd:total,candidateAmountVnd:total,priceBasis:'total',pay:statuses.pay,del:statuses.del,note:note.join('\n'),
+      issues:[issue('calculated_total','Thành tiền được tính từ các giá ghi rõ. Kiểm tra phép tính trong ghi chú trước khi thêm.'),...statuses.issues]};
+    draft.issues=validateDraft(draft);
     return draft;
   }
 
