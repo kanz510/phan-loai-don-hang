@@ -148,6 +148,21 @@ function importStatus(raw,source,kind){
   'COD':/\bcod\b/,'CK':/\b(?:ck|chuyen khoan)\b/,'Tiền mặt':/\btien mat\b/,'Chưa thanh toán':/\b(?:chua thanh toan|chua ck|chua chuyen khoan)\b/
  }:{'Đã hủy':/\b(?:da huy|huy don)\b/,'Đã giao':/\bda giao\b/,'Chưa giao':/\b(?:chua giao|dang giao|cho giao|da dat hang)\b/};
  let text=importFold(source);if(kind==='pay'&&raw==='CK')text=text.replace(/\b(?:chua ck|chua chuyen khoan)\b/g,'');
+ if(kind==='del'&&raw==='Chưa rõ'){
+  // The model can omit a clear source status while resolving an unrelated
+  // price ambiguity. Recover only a single explicit, unqualified state.
+  // Bare "hủy đơn" can be a request, so only "đã hủy" proves cancellation.
+  const mentions=[...text.matchAll(/\b(?:da huy|da giao|chua giao|dang giao|cho giao|da dat hang)\b/g)];
+  const state=phrase=>phrase==='da huy'?'Đã hủy':phrase==='da giao'?'Đã giao':'Chưa giao';
+  if(new Set(mentions.map(match=>state(match[0]))).size!==1)return 'Chưa rõ';
+  const eligible=mentions.some(match=>{
+   const prefix=text.slice(0,match.index).split(/[;,]|\s[-–—]\s/u).at(-1);
+   const suffix=text.slice(match.index+match[0].length).split(/[;,]|\s[-–—]\s/u)[0];
+   return !/\b(?:khong|chua|neu|se|du kien|co the|khi|hoi|xac nhan|kiem tra)\b/.test(prefix)&&
+    !/^\s*(?:chua|khong|a|ha)\b/.test(suffix)&&!suffix.includes('?');
+  });
+  return eligible?state(mentions[0][0]):'Chưa rõ';
+ }
  return patterns[raw]?.test(text)?raw:'Chưa rõ';
 }
 function validateLegacyImportOutput(output,segments){
