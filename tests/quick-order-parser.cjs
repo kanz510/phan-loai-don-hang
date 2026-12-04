@@ -321,4 +321,49 @@ test('V4 preserves decimal commas inside prices while separating clauses', () =>
   assert.equal(one('Ngọc lấy son 1,5tr; cọc 0,2tr.').amountVnd, 1500000);
   assert.equal(one('Ngọc lấy son 1,5tr, thêm túi chưa rõ giá, cọc 200k.').amountVnd, null);
 });
+
+test('one tabbed customer row followed by bullet products and a total stays one complete order', () => {
+  const source = 'Nhi Khúc\t- Son Dior 001 unbox 340k\n- Son Romand 08 165k\n- Son Dior 029 unbox 340k\n- Son dưỡng dâu 50k\nTổng 895k';
+  const result = parser.parse(source);
+  assert.equal(result.drafts.length, 1);
+  const draft = result.drafts[0];
+  assert.equal(draft.name, 'Nhi Khúc');
+  assert.equal(draft.item, 'Son Dior 001 unbox + Son Romand 08 + Son Dior 029 unbox + Son dưỡng dâu');
+  assert.equal(draft.amountVnd, 895000);
+  assert.equal(draft.candidateAmountVnd, 895000);
+  assert.equal(draft.priceBasis, 'total');
+  assert.equal(draft.sourceText, source);
+  assert.equal(draft.issues.length, 0);
+  assert.deepEqual(result.warnings, []);
+  assert.equal(Object.hasOwn(draft, 'quantity'), false);
+});
+test('multiline orders without an explicit total sum all priced product lines and retain one customer', () => {
+  const draft = one('Nhi Khúc\t- Son Dior 001 unbox 340k\n- Son Romand 08 165k\n- Son Dior 029 unbox 340k\n- Son dưỡng dâu 50k');
+  assert.equal(draft.name, 'Nhi Khúc');
+  assert.equal(draft.amountVnd, 895000);
+  assert.ok(codes(draft).includes('calculated_total'));
+});
+test('multiline explicit total mismatch is not silently accepted and remains eligible for AI review', () => {
+  const draft = one('Nhi Khúc\t- Son Dior 001 unbox 340k\n- Son Romand 08 165k\nTổng 900k');
+  assert.equal(draft.amountVnd, null);
+  assert.equal(draft.candidateAmountVnd, 900000);
+  assert.ok(codes(draft).includes('total_mismatch'));
+  assert.ok(codes(draft).includes('unparsed_text'));
+});
+test('multiline products can use a separate price column and a total row', () => {
+  const draft = one('Tên khách\tSản phẩm\tGiá\nNhi Khúc\t- Son Dior 001 unbox\t340k\n- Son Romand 08 165k\nTổng 505k');
+  assert.equal(draft.name, 'Nhi Khúc');
+  assert.equal(draft.item, 'Son Dior 001 unbox + Son Romand 08');
+  assert.equal(draft.amountVnd, 505000);
+});
+test('adjacent tabbed customers with their own bullet lists stay in separate orders', () => {
+  const result = parser.parse('Nhi Khúc\t- Son Dior 001 340k\n- Son Romand 08 165k\nTổng 505k\nHoa\t- Kem EM 225k\n- Serum 100k\nTổng 325k');
+  assert.equal(result.drafts.length, 2);
+  assert.deepEqual(result.drafts.map(d => [d.name, d.amountVnd]), [['Nhi Khúc', 505000], ['Hoa', 325000]]);
+});
+test('a multiline total is trusted only when it matches the sum of explicit product prices', () => {
+  const draft = one('Nhi Khúc\t- Son A 340k\n- Son B chưa rõ giá\nTổng 500k');
+  assert.equal(draft.amountVnd, 500000);
+  assert.ok(codes(draft).includes('unpriced_line_item'));
+});
 console.log('\n' + checks + ' parser checks passed.');
