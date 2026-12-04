@@ -430,7 +430,7 @@ function betterImportSegment(next,previous){
 const MODELS=["qwen/qwen3.8-max-preview:free","qwen/qwen3.8-max:free","qwen/qwen3.7-max:free","qwen/qwen3.7-plus:free","qwen/qwen3.8-omni-flash:free","qwen/qwen3.7-flash:free"];
 const CASES=[["Mai\tSon Dior 029 340k","Mai",340000,"Dior 029"],["Hoa\tKem DBH 1tr300k","Hoa",1300000,"DBH"],["Linh\tSon Romand 08","Linh",null,"Romand 08"],["An lấy 2 cây Dior 029 giá 340k/cây, thêm túi 50k, cọc 200k, mai ship COD.","An",730000,"Dior 029"],["Vy lấy Dior 001 và 029 mỗi cây 340k, thêm túi 50k.","Vy",730000,"001|029"],["Hà lấy son 340k, giảm 20k, ship 30k, cọc 100k.","Hà",350000,"son"],["My\tKem 50ml 1,3tr","My",1300000,"50ml"],["Trâm\tSon 001 1tr50k","Trâm",1050000,"001"],["Thảo\t2 son 340k","Thảo",null,"son"],["Lan lấy son 340k, thêm kem 180k, tổng 520k.","Lan",520000,"son|kem"]];
 
-const headers={'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+const headers={'Access-Control-Allow-Origin':'https://jsdpdfdyxfxvlxdovnkt.supabase.co','Access-Control-Allow-Headers':'authorization, apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const reply=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
 function score(d,expected,ms){
  const [,name,amount,item]=expected;
@@ -438,6 +438,7 @@ function score(d,expected,ms){
  return {correct,score:40*Number(correct.amount)+25*Number(correct.item)+15*Number(correct.name)+10+Math.max(0,10-Math.floor(ms/1000)),actual:d?{name:d.name,item:d.item,amountVnd:d.amountVnd,issues:d.issues.map(i=>i.code)}:null};
 }
 async function handler(req){
+ if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
  const base=Deno.env.get('SUPABASE_URL'),anon=Deno.env.get('SUPABASE_ANON_KEY'),key=Deno.env.get('XKIRO_API_KEY');
  if(req.method!=='POST')return reply({error:'POST required'},405);
  const auth=req.headers.get('authorization')||'';
