@@ -377,4 +377,19 @@ test('compound million and thousand prices retain exact VND and product codes', 
   const result = parser.parse("Bích ngọc\t- Kem chống nắng DBH 1tr300k \nThanh nhàn\t- Kem mắt Pretyskin 180k");
   assert.deepEqual(result.drafts.map(d => d.amountVnd), [1300000, 180000]);
 });
+
+test('V5 extracts product variants, descriptions, adjustments, deposit and COD from reported sentence', () => {
+  const d = one("Ngọc Anh lấy 2 son Dior màu 001 và 029 đồng giá 340k/cây, thêm kem chống nắng DBH 1tr300k loại 50ml, son Romand 08 giá 165k, bớt khách 45k, ship 30k, khách đã cọc 500k, phần còn lại COD, hàng đã đặt.");
+  assert.equal(d.name, 'Ngọc Anh');
+  assert.equal(d.item, 'son Dior 001 + son Dior 029 + kem chống nắng DBH loại 50ml + son Romand 08');
+  assert.equal(d.amountVnd, 2130000);
+  assert.equal(d.pay, 'COD');
+  assert.equal(d.del, 'Chưa giao');
+  assert.ok(d.note.includes('1.630.000đ'));
+  assert.ok(d.note.includes('500.000đ'));
+  assert.ok(codes(d).includes('calculated_total'));
+});
+test('V5 calculates only explicit and internally consistent money roles', () => {
+  for (const [source, expected] of [["Lan lấy son 340k, bớt 20k, ship 30k, cọc 100k, còn lại COD",350000],["Lan lấy son 340k, kem 150k, free ship, tổng 490k",490000],["Lan lấy son 340k, giảm 400k",null],["Lan lấy son 340k, ship 30k, ship 20k",null],["Lan lấy son 340k, cọc 500k",null],["Lan lấy son 340k, ship 30k, tổng 360k",null],["Lan lấy son 340k, cọc 100k, còn lại COD 200k",null],["Lan lấy son 340k, thêm kem chưa rõ giá, ship 30k",null],["Lan lấy 3 son Dior màu 001 và 029 đồng giá 340k/cây, ship 30k",null],["Lan lấy 2 son Dior 340k/cây, giảm 20k",660000],["Lan lấy son Dior 029 đồng giá 340k",340000]]) assert.equal(one(source).amountVnd, expected, source);
+});
 console.log('\n' + checks + ' parser checks passed.');
