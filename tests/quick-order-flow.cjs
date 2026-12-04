@@ -180,6 +180,32 @@ test('unsupported, partial and silently omitted text retain the original local d
   assert.equal(flow.mergeAI(drafts, requested, empty).drafts[0], drafts[0]);
 });
 
+test('AI note-only answers cannot erase structurally parsed customer or product fields', () => {
+  for (const source of ['Lan\t2 Son dưỡng ppr 100k (SHIP COD - ĐÃ ĐẶT HÀNG)', 'Hoa\tSon Dior 009 unbox - túi (SHIP COD - ĐÃ ĐẶT HÀNG)']) {
+    const drafts = local(source), requested = flow.aiCandidates(drafts).segments;
+    assert.equal(requested.length, 1);
+    for (const blankField of ['name', 'item']) {
+      const payload = resultFor(drafts[0], {
+        name: drafts[0].name, item: drafts[0].item, amountVnd: null, priceBasis: 'missing',
+        pay: 'COD', del: 'Chưa giao', note: source, [blankField]: ''
+      });
+      const merged = flow.mergeAI(drafts, requested, payload);
+      assert.equal(merged.replaced, 0);
+      assert.equal(merged.unresolved, 1);
+      assert.equal(merged.drafts[0], drafts[0]);
+      assert.equal(merged.drafts[0].amountVnd, null);
+      assert.equal(merged.drafts[0].del, 'Chưa giao');
+    }
+  }
+  // Partial AI extraction can still improve a source that was not understood
+  // locally; the guard is not a blanket rejection of incomplete responses.
+  const drafts = local('Hoa lấy kem 225k nha'), requested = flow.aiCandidates(drafts).segments;
+  assert.ok(drafts[0].issues.some(issue => issue.code === 'unparsed_text'));
+  const partial = flow.mergeAI(drafts, requested, resultFor(drafts[0], { item: '', amountVnd: null, priceBasis: 'missing' }));
+  assert.equal(partial.replaced, 1);
+  assert.equal(partial.drafts[0].name, 'Hoa');
+});
+
 test('complete AI segments can improve independently while incomplete siblings retain their original drafts', () => {
   const drafts = local('Hoa lấy kem 225k nha\nHà lấy son 340k nha');
   const requested = flow.aiCandidates(drafts).segments;
