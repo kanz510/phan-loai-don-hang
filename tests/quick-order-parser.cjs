@@ -366,4 +366,15 @@ test('a multiline total is trusted only when it matches the sum of explicit prod
   assert.equal(draft.amountVnd, 500000);
   assert.ok(codes(draft).includes('unpriced_line_item'));
 });
+
+test('compound million and thousand prices retain exact VND and product codes', () => {
+  for (const [price, amount] of [["1tr300k",1300000],["1tr 300k",1300000],["1 triệu 300k",1300000],["1tr3",1300000],["1 triệu 3",1300000],["1300k",1300000],["1,3tr",1300000],["1tr50k",1050000],["1tr5k",1005000],["2tr450k",2450000],["1 triệu 350 nghìn",1350000],["2tr05",2050000]]) {
+    const draft = one('Hoa\t- Son Dior 029 ' + price);
+    assert.equal(draft.amountVnd, amount);
+    assert.equal(draft.item, 'Son Dior 029');
+    assert.equal(draft.issues.length, 0);
+  }
+  const result = parser.parse("Bích ngọc\t- Kem chống nắng DBH 1tr300k \nThanh nhàn\t- Kem mắt Pretyskin 180k");
+  assert.deepEqual(result.drafts.map(d => d.amountVnd), [1300000, 180000]);
+});
 console.log('\n' + checks + ' parser checks passed.');
