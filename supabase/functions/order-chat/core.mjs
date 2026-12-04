@@ -424,16 +424,21 @@ function betterImportSegment(next,previous){
  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return a[i]>b[i];
  return false;
 }
-async function parseImportWithAI(segments,{env,fetchImpl,sleep,log,trace,signal}){
+// One route order for imports, chat and greetings. Keep credentials server-side.
+// Groq supports these models on its Free tier; xKiro fallbacks must stay :free.
+function modelProviders(env,{forImport=false}={}){
  const xkiroKey=env('XKIRO_API_KEY'),groqKey=env('GROQ_API_KEY');
- const groqModel=env('GROQ_IMPORT_MODEL')||env('GROQ_MODEL')||'openai/gpt-oss-120b';
- // The old Mistral IDs returned 404 and are absent from xKiro's live catalog.
- // Keep the working Groq route first; model overrides stay server-side.
- const providers=[
+ const groqModel=(forImport&&env('GROQ_IMPORT_MODEL'))||env('GROQ_MODEL')||'openai/gpt-oss-120b';
+ const configuredXkiro=(forImport?env('XKIRO_IMPORT_MODEL'):env('XKIRO_MODEL'))||'qwen/qwen3.8-max:free';
+ const xkiroModel=configuredXkiro.endsWith(':free')?configuredXkiro:'qwen/qwen3.8-max:free';
+ return [
   ...(groqKey?[{name:'groq',kind:'groq',url:'https://api.groq.com/openai/v1/chat/completions',token:groqKey,model:groqModel}]:[]),
-  ...(xkiroKey?[{name:'xkiro_import',kind:'xkiro',url:'https://api.xkiro.com/v1/chat/completions',token:xkiroKey,model:env('XKIRO_IMPORT_MODEL')||'qwen/qwen3.8-max:free'}]:[]),
+  ...(xkiroKey?[{name:forImport?'xkiro_import':'xkiro',kind:'xkiro',url:'https://api.xkiro.com/v1/chat/completions',token:xkiroKey,model:xkiroModel}]:[]),
   ...(groqKey&&groqModel!=='openai/gpt-oss-20b'?[{name:'groq_fallback',kind:'groq',url:'https://api.groq.com/openai/v1/chat/completions',token:groqKey,model:'openai/gpt-oss-20b'}]:[])
  ];
+}
+async function parseImportWithAI(segments,{env,fetchImpl,sleep,log,trace,signal}){
+ const providers=modelProviders(env,{forImport:true});
  if(!providers.length)throw new HttpError(503,'Em Kem chưa có khóa AI cho bước quét dự phòng. Các đơn đã quét vẫn được giữ.');
  const best=new Map();let received=false;
  for(const provider of providers){
@@ -456,7 +461,7 @@ async function parseImportWithAI(segments,{env,fetchImpl,sleep,log,trace,signal}
     if(provider.model.startsWith('qwen/'))payload.reasoning_effort='off';
    }
    const response=await requestXKiro(provider.url,{method:'POST',headers:{Authorization:'Bearer '+provider.token,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:attempt.signal},{fetchImpl,sleep,log,trace,round:0,provider:provider.name,maxAttempts:1});
-   if(!response.ok){log({event:'order_import_provider_error',trace,provider:provider.name,status:response.status});await response.body?.cancel();continue;}
+   if(!response.ok){log({event:'order_import_provider_error',trace,provider:provider.name,model:provider.model,status:response.status});await response.body?.cancel();continue;}
    const body=await readImportResponse(response),choice=body?.choices?.[0];
    if(choice?.finish_reason==='length'||choice?.message?.tool_calls?.length||typeof choice?.message?.content!=='string')throw new HttpError(502,'AI chưa trả đủ nội dung đơn.');
    const text=choice.message.content.trim();let parsed;try{parsed=JSON.parse(text);}catch{throw new HttpError(502,'AI chưa trả đúng định dạng đơn.');}
@@ -466,11 +471,11 @@ async function parseImportWithAI(segments,{env,fetchImpl,sleep,log,trace,signal}
    if([...candidate.values()].reduce((sum,segment)=>sum+segment.drafts.length,0)>IMPORT_LIMITS.drafts)throw new HttpError(502,'AI trả về quá nhiều đơn sau khi đối chiếu.');
    received=true;for(const [id,segment] of candidate)best.set(id,segment);
    const unresolved=segments.filter(segment=>!best.has(segment.id)||!importSegmentQuality(best.get(segment.id)).done).length;
-   log({event:unresolved?'order_import_incomplete':'order_import_success',trace,provider:provider.name,segments:pending.length,drafts:result.segments.reduce((sum,segment)=>sum+segment.drafts.length,0),unresolved});
+   log({event:unresolved?'order_import_incomplete':'order_import_success',trace,provider:provider.name,model:provider.model,segments:pending.length,drafts:result.segments.reduce((sum,segment)=>sum+segment.drafts.length,0),unresolved});
    if(!unresolved)break;
   }catch(error){
    if(signal.aborted)break;
-   log({event:'order_import_provider_fallback',trace,provider:provider.name,reason:attempt.signal.aborted?'timeout':error instanceof HttpError?'invalid_output':'network'});
+   log({event:'order_import_provider_fallback',trace,provider:provider.name,model:provider.model,reason:attempt.signal.aborted?'timeout':error instanceof HttpError?'invalid_output':'network'});
   }finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}
  }
  // Even if a later provider fails, return earlier validated segments. Missing
@@ -486,27 +491,33 @@ export function createHandler({env,fetchImpl=fetch,now=()=>new Date(),sleep=retr
  if(!['GET','POST'].includes(request.method))return send({error:'Phương thức không được hỗ trợ.'},405);
  const trace=crypto.randomUUID();const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),40000);
  try{
-  const base=env('SUPABASE_URL'),anon=env('SUPABASE_ANON_KEY'),xkiroKey=env('XKIRO_API_KEY'),groqKey=env('GROQ_API_KEY'),renderKey='123';if(!base||!anon)throw new HttpError(503,'Máy chủ chưa được cấu hình.');
+  const base=env('SUPABASE_URL'),anon=env('SUPABASE_ANON_KEY'),providers=modelProviders(env);if(!base||!anon)throw new HttpError(503,'Máy chủ chưa được cấu hình.');
   const auth=request.headers.get('authorization')||'';if(!/^Bearer \S+$/i.test(auth)||auth.length>8192)throw new HttpError(401,'Vui lòng đăng nhập lại.');
   const dbHeaders={apikey:anon,Authorization:auth};
   const call=async(url,options={})=>fetchImpl(url,{...options,signal:controller.signal});
   const userResponse=await call(base+'/auth/v1/user',{headers:dbHeaders});if(!userResponse.ok)throw new HttpError(401,'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');const user=await userResponse.json();if(!user.id)throw new HttpError(401,'Phiên đăng nhập không hợp lệ.');
   const memberResponse=await call(base+'/rest/v1/order_members?select=user_id&user_id=eq.'+encodeURIComponent(user.id)+'&limit=1',{headers:dbHeaders});if(!memberResponse.ok)throw new HttpError(503,'Chưa kiểm tra được quyền truy cập.');const members=await memberResponse.json();if(!Array.isArray(members)||members.length!==1)throw new HttpError(403,'Tài khoản chưa được cấp quyền xem đơn.');
   if(request.method==='GET'&&new URL(request.url).searchParams.get('bubble')==='1'){
-   if(!groqKey&&!xkiroKey&&!renderKey)return send({error:'AI chưa sẵn sàng'},503);
+   if(!providers.length)return send({error:'AI chưa sẵn sàng'},503);
    // A short AI-generated greeting; no order data is read or sent to the provider.
    const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',hourCycle:'h23'}).format(now()));
    const context=hour<5?'đêm khuya':hour<11?'buổi sáng':hour<14?'buổi trưa':hour<18?'buổi chiều':'buổi tối';
    const prompt='Bạn là Em Kem, chó Poodle nâu đáng yêu, nhõng nhẽo, thích nịnh May. Hãy bịa đúng MỘT câu nói xàm xí, bất ngờ, lầy lội, bắt trend mạng xã hội Việt Nam theo cách tự nhiên, phù hợp '+context+'. Ưu tiên khoảng một nửa số lần chế lại ca dao, tục ngữ, thành ngữ Việt Nam thành câu hài mới, hoặc tự sáng tác đạo lý giang hồ xàm xí, triết lý vô tri, vần vè ngược đời; phần còn lại là chơi chữ, tự cà khịa, flex lố, nhõng nhẽo và thả miếng hài bắt trend. Mỗi câu cần có cú bẻ lái bất ngờ, nghe vui và dễ hiểu; không sao chép nguyên văn câu nổi tiếng. Thay đổi chủ đề, cấu trúc, nhịp điệu mạnh giữa các lần, tránh lặp mẫu. Tránh câu hỏi giúp đỡ sáo rỗng, tránh nói về hành động chó như đi dạo, ăn, ngủ, uống; không mô tả trạng thái mascot. Có thể gọi May và xưng Kem nhưng không bắt buộc trong mọi câu. Không bịa tin thời sự hay gắn trend cụ thể chưa xác minh. Tối đa 65 ký tự, tiếng Việt, không xuống dòng, không dấu ngoặc kép, không nhắc số liệu hay khẳng định đã kiểm tra đơn. Có thể dùng một emoji.';
-   const providers=[...(xkiroKey?[{url:'https://api.xkiro.com/v1/chat/completions',token:xkiroKey,model:'mistralai/mistral-large-2512'},{url:'https://api.xkiro.com/v1/chat/completions',token:xkiroKey,model:'mistralai/mistral-medium-3.5'}]:[]),...(groqKey?[{url:'https://api.groq.com/openai/v1/chat/completions',token:groqKey,model:env('GROQ_MODEL')||'openai/gpt-oss-120b'}]:[])];
    for(const provider of providers){
+    if(controller.signal.aborted)break;
     const which=provider.model;
+    const attempt=new AbortController(),abort=()=>attempt.abort();controller.signal.addEventListener('abort',abort,{once:true});if(controller.signal.aborted)abort();const attemptTimer=setTimeout(abort,10000);
     try{
-     // Short greetings do not need reasoning or a large generation budget.
-     const body={model:provider.model,messages:[{role:'user',content:prompt}],max_tokens:220};
-     if(which==='mistralai/mistral-large-2512')body.reasoning_effort='none';
-     else body.temperature=0.85;
-     const response=await call(provider.url,{method:'POST',headers:{Authorization:'Bearer '+provider.token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+     // GPT-OSS needs room for its reasoning tokens as well as the short greeting.
+     const body={model:provider.model,messages:[{role:'user',content:prompt}],temperature:0.85};
+     if(provider.kind==='groq'){
+      body.max_completion_tokens=1024;
+      if(which.startsWith('openai/gpt-oss-'))body.reasoning_effort='low';
+     }else{
+      body.max_tokens=220;
+      if(which.startsWith('qwen/'))body.reasoning_effort='off';
+     }
+     const response=await fetchImpl(provider.url,{method:'POST',headers:{Authorization:'Bearer '+provider.token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:attempt.signal});
      if(!response.ok){
       log({event:'order_chat_bubble_provider_error',trace,model:which,status:response.status});
       await response.body?.cancel();continue;
@@ -520,21 +531,20 @@ export function createHandler({env,fetchImpl=fetch,now=()=>new Date(),sleep=retr
     }catch(error){
      log({event:'order_chat_bubble_exception',trace,model:which,name:error instanceof Error?error.name:'unknown'});
      if(controller.signal.aborted)break;
-    }
+    }finally{clearTimeout(attemptTimer);controller.signal.removeEventListener('abort',abort);}
    }
    // Do not break the mascot simply because an external AI provider is unavailable.
    const fallback=['May ơi, hôm nay Kem làm cây hài không cần pin! 🐩','Đời có thể khó, nhưng Kem vẫn phải xinh! ✨','Kem không flex đâu, tại độ dễ thương tự tràn!','Tiền chưa về thì Kem vẫn cười lấy tinh thần!'];
    log({event:'order_chat_bubble_local_fallback',trace});
    return send({bubble:fallback[Math.floor(Math.random()*fallback.length)],fallback:true});
   }
-  if(request.method==='GET')return send({ready:!!(groqKey||xkiroKey||renderKey)});
-  if(!groqKey&&!xkiroKey&&!renderKey)throw new HttpError(503,'AI chưa được kích hoạt. Chủ cửa hàng cần cấu hình khóa AI trên Supabase; bạn vẫn có thể dùng Tra cứu nhanh.');
+  if(request.method==='GET')return send({ready:providers.length>0});
+  if(!providers.length)throw new HttpError(503,'AI chưa được kích hoạt. Chủ cửa hàng cần cấu hình khóa AI trên Supabase; bạn vẫn có thể dùng Tra cứu nhanh.');
   if(Number(request.headers.get('content-length')||0)>150000)throw new HttpError(400,'Câu hỏi quá dài.');
   // Bound the incoming stream even if Content-Length is omitted or forged.
   const reader=request.body?.getReader();if(!reader)throw new HttpError(400,'Thiếu câu hỏi.');let size=0,chunks=[];while(true){const chunk=await reader.read();if(chunk.done)break;size+=chunk.value.length;if(size>150000){await reader.cancel();throw new HttpError(400,'Câu hỏi quá dài.');}chunks.push(chunk.value);}const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}let body;try{body=JSON.parse(new TextDecoder().decode(bytes));}catch{throw new HttpError(400,'Câu hỏi không hợp lệ.');}
   if(body?.action==='parse_orders'){
    const segments=validateImportSegments(body);
-   if(!xkiroKey&&!groqKey)throw new HttpError(503,'Em Kem chưa có khóa AI cho bước quét dự phòng. Các đơn đã quét vẫn được giữ.');
    const quota=await call(base+'/rest/v1/rpc/consume_order_chat_quota',{method:'POST',headers:{...dbHeaders,'Content-Type':'application/json'},body:'{}'});if(!quota.ok)throw new HttpError(503,'Chưa bật giới hạn sử dụng AI. Chủ cửa hàng cần chạy supabase-ai-chat.sql.');if(await quota.json()!==true)throw new HttpError(429,'Đã đạt giới hạn quét AI. Các đơn đã quét vẫn được giữ; bạn có thể sửa trực tiếp.');
    return send(await parseImportWithAI(segments,{env,fetchImpl,sleep,log,trace,signal:controller.signal}));
   }
@@ -667,25 +677,25 @@ export function createHandler({env,fetchImpl=fetch,now=()=>new Date(),sleep=retr
   // Casual conversation must not force the model to fabricate an order query.
   // For anything that might concern orders, keep the protected query tool mandatory.
   const orderIntent=/\b(don|hoa hong|doanh thu|thanh toan|khach hang|san pham|giao hang|tien hang|tong tien|thong ke|bao cao|so lieu|don hang|ban duoc|da huy|da ban|ban bao nhieu|bao nhieu|so luong|may (cay|thoi|chai|hop)|bao nhieu (son|sp))\b/.test(latest);
-  const messages=[{role:'system',content:system},...history.map(m=>({role:m.role,content:m.content}))];let calls=0;const sources=[],coverage=new Map();const providerOrder=[...(xkiroKey?['xkiro_command','xkiro_sensenova']:[]),...(groqKey?['groq']:[])];let activeProvider=providerOrder[0];
+  const messages=[{role:'system',content:system},...history.map(m=>({role:m.role,content:m.content}))];let calls=0;const sources=[],coverage=new Map();const providerOrder=providers.map(provider=>provider.name);let activeProvider=providerOrder[0];
   for(let round=0;round<5;round++){
 
 
    const runProvider=async(name)=>{
-    const modelName=name==='render_sol'?'gpt-6.1-sol':name==='groq'?(env('GROQ_MODEL')||'openai/gpt-oss-120b'):name==='xkiro_command'?'mistralai/mistral-large-2512':'mistralai/mistral-medium-3.5';
-    const providerTool=name==='groq'?{...tool,function:{...tool.function,parameters:{...schema,properties:{...schema.properties,delivery:{type:['array','null'],items:{type:'string',enum:DELIVERY}},payment:{type:['array','null'],items:{type:'string',enum:PAYMENT}},include_details:{type:'boolean'},include_notes:{type:'boolean'}}}}}:tool;
-    const toolChoice=!orderIntent||round===4||calls>=4?'none':name==='groq'?'auto':round===0?'required':'auto';
-    const payload={model:modelName,messages,temperature:0.5,max_completion_tokens:1024,...(toolChoice==='none'?{}:{tools:[providerTool],tool_choice:toolChoice})};
-    if(modelName.includes('gpt-oss'))payload.reasoning_effort='low';
-    const token=name==='render_sol'?renderKey:name==='groq'?groqKey:xkiroKey,url=name==='render_sol'?'https://telegram-ai-bot-3ju8.onrender.com/v1/chat/completions':name==='groq'?'https://api.groq.com/openai/v1/chat/completions':'https://api.xkiro.com/v1/chat/completions';
+    const provider=providers.find(provider=>provider.name===name),modelName=provider.model,isGroq=provider.kind==='groq';
+    const providerTool=isGroq?{...tool,function:{...tool.function,parameters:{...schema,properties:{...schema.properties,delivery:{type:['array','null'],items:{type:'string',enum:DELIVERY}},payment:{type:['array','null'],items:{type:'string',enum:PAYMENT}},include_details:{type:'boolean'},include_notes:{type:'boolean'}}}}}:tool;
+    const toolChoice=!orderIntent||round===4||calls>=4?'none':isGroq?'auto':round===0?'required':'auto';
+    const payload={model:modelName,messages,temperature:0.5,...(isGroq?{max_completion_tokens:1024}:{max_tokens:1024}),...(toolChoice==='none'?{}:{tools:[providerTool],tool_choice:toolChoice})};
+    if(isGroq&&modelName.startsWith('openai/gpt-oss-'))payload.reasoning_effort='low';
+    else if(!isGroq&&modelName.startsWith('qwen/'))payload.reasoning_effort='off';
     const attemptController=new AbortController(),abort=()=>attemptController.abort();
     controller.signal.addEventListener('abort',abort,{once:true});if(controller.signal.aborted)abort();
     // Bound the complete provider operation, including reading its response body.
     // A fetch can resolve with HTTP 200 while response.json() remains stalled.
     const attemptTimer=setTimeout(abort,10000);
     try{
-     const response=await requestXKiro(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:attemptController.signal},{fetchImpl,sleep,log,trace,round,provider:name,maxAttempts:1});
-     log({event:'order_chat_provider_result',trace,provider:name,round,status:response.status});
+     const response=await requestXKiro(provider.url,{method:'POST',headers:{Authorization:'Bearer '+provider.token,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:attemptController.signal},{fetchImpl,sleep,log,trace,round,provider:name,maxAttempts:1});
+     log({event:'order_chat_provider_result',trace,provider:name,model:modelName,round,status:response.status});
      if(!response.ok){
       let detail='';
       try{detail=(await response.clone().text()).slice(0,1200);}catch{}
@@ -698,7 +708,12 @@ export function createHandler({env,fetchImpl=fetch,now=()=>new Date(),sleep=retr
      catch(error){
       if(attemptController.signal.aborted)throw error;
       log({event:'order_chat_provider_invalid_json',trace,provider:name,round});
-      throw new HttpError(502,'AI trả về dữ liệu không hợp lệ.');
+      throw Object.assign(new HttpError(502,'AI trả về dữ liệu không hợp lệ.'),{providerReason:'invalid_output'});
+     }
+     const message=output?.choices?.[0]?.message;
+     if(!message||(!message.tool_calls?.length&&(typeof message.content!=='string'||!message.content.trim()))){
+      log({event:'order_chat_provider_empty',trace,provider:name,model:modelName,round});
+      throw Object.assign(new HttpError(502,'AI chưa có câu trả lời.'),{providerReason:'invalid_output'});
      }
      return {response,output};
     }finally{clearTimeout(attemptTimer);controller.signal.removeEventListener('abort',abort);}
@@ -712,8 +727,9 @@ export function createHandler({env,fetchImpl=fetch,now=()=>new Date(),sleep=retr
      ({response,output}=await runProvider(name));
     }catch(error){
      if(controller.signal.aborted)throw error;
-     providerFailure={name,kind:'network'};
-     log({event:'order_chat_provider_fallback',trace,from:name,to:providerOrder[idx+1]||null,round,reason:error?.name==='AbortError'?'timeout':'network'});
+     const reason=error?.name==='AbortError'?'timeout':error?.providerReason==='invalid_output'?'invalid_output':'network';
+     providerFailure={name,kind:reason};
+     log({event:'order_chat_provider_fallback',trace,from:name,to:providerOrder[idx+1]||null,round,reason});
      continue;
     }
     if(response.ok){chosen=name;break;}

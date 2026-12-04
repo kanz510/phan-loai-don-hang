@@ -28,6 +28,7 @@ jobs:
           node tests/quick-order-cloud.cjs
           node tests/quick-order-import-sql.cjs
           node tests/quick-order-ai.mjs
+          node tests/ai-provider-routing.mjs
           node tests/quick-order-ai-semantics.mjs
           node tests/quick-order-lifecycle.mjs
           node tests/quick-order-demo.cjs
