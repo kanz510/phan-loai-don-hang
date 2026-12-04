@@ -77,6 +77,14 @@
       uncovered += sourceText.slice(position);
       // Do not silently discard a name, price or other line the model omitted.
       if (uncovered.replace(/[\s,;|]+/g, '')) continue;
+      const original = current.get(segment.id);
+      const parsedFields = original.name.trim() && original.item.trim() &&
+        !(original.issues || []).some(issue => ['missing_name', 'missing_item', 'unparsed_text', 'extra_columns'].includes(issue.code));
+      // A missing or ambiguous price does not invalidate the customer/product
+      // already read locally. Keep that draft if AI returns only a note.
+      // Never copy those fields into split orders or different source spans.
+      if (parsedFields && replacementsForSegment.length === 1 && replacementsForSegment[0].sourceText === sourceText &&
+          (!replacementsForSegment[0].name || !replacementsForSegment[0].item)) continue;
       replacements.set(segment.id, replacementsForSegment);
     }
     const output = drafts.flatMap(draft => replacements.get(draft.id) || [draft]);
