@@ -446,33 +446,164 @@
     return draft;
   }
 
+
+  function parseListProduct(text, priceCell = '', priceHint = '') {
+    const annotation = extractParenthetical(text);
+    const trailing = splitTrailingStatuses(annotation.text);
+    const productText = stripProductMarker(trailing.item);
+    const tokens = findMoney(productText, false);
+    const issues = [];
+    let item = productText, amount = null;
+    const unitPrice = priceHint === 'unit' || isUnitPrice(productText, priceHint);
+    if (tokens.length > 1) {
+      issues.push(issue('multiple_money', 'Dòng sản phẩm có nhiều số tiền chưa phân vai trò.'));
+      item = removeMoney(productText);
+    } else if (tokens.length === 1) {
+      const suffix = clean(productText.slice(tokens[0].index + tokens[0].length)).replace(/[.!?;]+$/u, '');
+      item = removeMoney(productText);
+      if (unitPrice) issues.push(issue('ambiguous_price_scope', 'Dòng này ghi giá đơn vị, chưa xác định thành tiền của sản phẩm.'));
+      else if (suffix) issues.push(issue('unparsed_text', 'Còn nội dung sau số tiền của sản phẩm chưa được nhận diện.'));
+      else if (Number.isSafeInteger(tokens[0].amount) && tokens[0].amount >= 0) amount = tokens[0].amount;
+      else issues.push(issue('invalid_amount', 'Giá sản phẩm không hợp lệ.'));
+    }
+    if (priceCell) {
+      const priceAnnotation = extractParenthetical(priceCell);
+      const priceTokens = findMoney(priceAnnotation.text, true);
+      annotation.notes.push(...priceAnnotation.notes);
+      if (tokens.length || amount !== null || priceTokens.length !== 1 || priceHint === 'unit') {
+        issues.push(issue('unparsed_text', 'Giá ở cột riêng bị trùng hoặc chưa xác định được vai trò.'));
+      } else if (Number.isSafeInteger(priceTokens[0].amount) && priceTokens[0].amount >= 0) amount = priceTokens[0].amount;
+      else issues.push(issue('invalid_amount', 'Giá sản phẩm không hợp lệ.'));
+    }
+    return { item: clean(item), amount, notes: annotation.notes, statuses: trailing.statuses, issues, unbalanced: annotation.unbalanced };
+  }
+
+  function parseLabeledTotal(line) {
+    const annotation = extractParenthetical(line);
+    const text = annotation.text.replace(/[.!?。！？]+\s*$/u, '').trim();
+    const match = text.match(/^(?:tổng(?:\s+(?:tiền|đơn))?|thành tiền|total)\s*[:：]?\s*(.+)$/iu);
+    if (!match) return null;
+    const tokens = findMoney(match[1], false);
+    const valid = tokens.length === 1 &&
+      !clean(match[1].slice(tokens[0].index + tokens[0].length)).replace(/[.!?;]+$/u, '') &&
+      Number.isSafeInteger(tokens[0].amount) && tokens[0].amount >= 0;
+    return { amount: valid ? tokens[0].amount : null, valid, notes: annotation.notes, unbalanced: annotation.unbalanced };
+  }
+
+  function makeMultilineDraft(pending, index) {
+    const fields = pending.fields;
+    const customer = extractParenthetical(fields.name);
+    const products = pending.products.map(product => parseListProduct(product.text, product.price || '', product.priceHint || ''));
+    const items = products.filter(product => product.item);
+    const issues = [...(fields.issues || []), ...products.flatMap(product => product.issues)];
+    if (products.some(product => product.unbalanced)) issues.push(issue('unmatched_parentheses', 'Có dấu ngoặc chưa khép đúng trong dòng sản phẩm.'));
+    if (!items.length) issues.push(issue('missing_item', 'Vui lòng nhập ít nhất một sản phẩm.'));
+    const allPriced = items.length > 0 && items.every(product => product.amount !== null);
+    const sum = allPriced ? items.reduce((value, product) => value + BigInt(product.amount), 0n) : null;
+    const statedTotal = pending.total;
+    let amountVnd = null;
+    const candidateAmountVnd = statedTotal?.amount ?? (sum !== null && sum <= BigInt(MAX_AMOUNT_VND) ? Number(sum) : null);
+    if (pending.totalIssue || (statedTotal && !statedTotal.valid)) {
+      issues.push(issue('unparsed_text', 'Dòng tổng tiền chưa đọc được chắc chắn. Hãy kiểm tra lại.'));
+    } else if (statedTotal && sum !== null) {
+      if (sum > BigInt(MAX_AMOUNT_VND) || BigInt(statedTotal.amount) !== sum) {
+        issues.push(issue('unparsed_text', 'Tổng ghi ở cuối không khớp tổng giá các sản phẩm.'));
+        issues.push(issue('total_mismatch', 'Tổng ghi ở cuối không khớp tổng giá các sản phẩm.'));
+      } else amountVnd = statedTotal.amount;
+    } else if (statedTotal) {
+      amountVnd = statedTotal.amount;
+      if (!allPriced) issues.push(issue('unpriced_line_item', 'Có sản phẩm chưa ghi giá riêng; thành tiền lấy từ dòng tổng của đơn.'));
+    } else if (sum !== null && sum <= BigInt(MAX_AMOUNT_VND)) {
+      amountVnd = Number(sum);
+      issues.push(issue('calculated_total', 'Thành tiền được cộng từ giá của từng dòng sản phẩm. Hãy kiểm tra trước khi thêm.'));
+    } else {
+      issues.push(issue('unparsed_text', 'Chưa đủ giá của từng sản phẩm để tính tổng đơn.'));
+    }
+    if (pending.totalLines > 1) {
+      amountVnd = null;
+      issues.push(issue('unparsed_text', 'Có nhiều dòng tổng tiền trong cùng một đơn.'));
+    }
+    const noteParts = [...customer.notes, fields.note || '', ...products.flatMap(product => product.notes), ...(statedTotal?.notes || [])].map(clean).filter(Boolean);
+    const statusNotes = noteParts.filter(note => !/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(fold(note)));
+    const statuses = getStatuses([fields.statuses || '', ...products.map(product => product.statuses), ...statusNotes].join(' '));
+    issues.push(...statuses.issues);
+    const item = items.map(product => product.item).join(' + ');
+    const draft = {
+      id: 'quick-draft-' + (index + 1), sourceText: pending.sourceLines.join('\n'),
+      name: customer.text.replace(/^\d+[.)]\s+/, ''), item, amountVnd, candidateAmountVnd,
+      priceBasis: amountVnd === null ? 'missing' : 'total',
+      pay: statuses.pay, del: statuses.del, note: noteParts.join('\n'), issues
+    };
+    if (customer.unbalanced) draft.issues.push(issue('unmatched_parentheses', 'Có dấu ngoặc chưa khép đúng trong tên khách.'));
+    draft.issues = validateDraft(draft);
+    return draft;
+  }
+
   function parse(input) {
     if (typeof input !== 'string' || !input.trim()) throw new Error('Hãy dán danh sách đơn hàng trước khi quét.');
     if (input.length > MAX_TEXT_LENGTH) throw new Error('Mỗi lượt tối đa 20.000 ký tự. Hãy chia danh sách thành các phần nhỏ hơn.');
     const text = input.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
     const drafts = [];
     const warnings = [];
-    let block = [];
-    let blockSources = [];
-    let hasStatus = false;
-    let headers = null;
-    function add(fields, sourceText) {
+    let block = [], blockSources = [], hasStatus = false, headers = null, pendingOrder = null;
+    function pushDraft(draft) {
       if (drafts.length >= MAX_DRAFTS) throw new Error('Mỗi lượt tối đa 100 đơn. Hãy chia danh sách thành các phần nhỏ hơn.');
-      drafts.push(makeDraft(fields, sourceText, drafts.length));
+      drafts.push(draft);
     }
-    function flush() {
+    function add(fields, sourceText) { pushDraft(makeDraft(fields, sourceText, drafts.length)); }
+    function flushBlock() {
       if (block.length) add(parseBlock(block), blockSources.join('\n'));
-      block = [];
-      blockSources = [];
-      hasStatus = false;
+      block = []; blockSources = []; hasStatus = false;
+    }
+    function flushPendingOrder() {
+      if (!pendingOrder) return;
+      const grouped = pendingOrder.products.length > 1 || pendingOrder.totalLines > 0 || pendingOrder.totalIssue;
+      if (grouped) pushDraft(makeMultilineDraft(pendingOrder, drafts.length));
+      else add(pendingOrder.fields, pendingOrder.sourceLines.join('\n'));
+      pendingOrder = null;
+    }
+    function flushAll() { flushPendingOrder(); flushBlock(); }
+    function startPendingOrder(fields, rawLine) {
+      pendingOrder = {
+        fields, products: [{ text: fields.item, price: fields.price || '', priceHint: fields.priceHint || '' }],
+        sourceLines: [rawLine], total: null, totalLines: 0, totalIssue: false
+      };
     }
     for (const rawLine of text.split('\n')) {
-      // Leading tabs are empty table cells, not whitespace to discard.
       const normalizedLine = rawLine.replace(/\u00a0/g, ' ');
       const line = (normalizedLine.includes('\t') ? normalizedLine.replace(/^ +| +$/g, '') : clean(normalizedLine)).replace(/^[•●]\s*/, '');
-      if (!line.trim()) { flush(); continue; }
+      if (!line.trim()) { flushAll(); continue; }
+      if (pendingOrder) {
+        const withoutMarker = stripProductMarker(line);
+        const total = parseLabeledTotal(withoutMarker);
+        if (total) {
+          pendingOrder.sourceLines.push(rawLine);
+          pendingOrder.totalLines++;
+          if (pendingOrder.totalLines === 1) pendingOrder.total = total;
+          else pendingOrder.totalIssue = true;
+          continue;
+        }
+        const isBulletProduct = /^\s*(?:[-–—•●]\s+)+/u.test(line);
+        if (isBulletProduct) {
+          pendingOrder.sourceLines.push(rawLine);
+          if (statusOnly(withoutMarker)) pendingOrder.fields.statuses += ' ' + withoutMarker;
+          else pendingOrder.products.push({ text: withoutMarker });
+          continue;
+        }
+        if (statusOnly(line)) {
+          pendingOrder.sourceLines.push(rawLine);
+          pendingOrder.fields.statuses += ' ' + line;
+          continue;
+        }
+        if (/^(?:ghi chú|ghi chu|note)\s*[:：]/iu.test(line)) {
+          pendingOrder.sourceLines.push(rawLine);
+          appendNote(pendingOrder.fields, line);
+          continue;
+        }
+        flushPendingOrder();
+      }
       if (line.includes('\t') || line.includes('|')) {
-        flush();
+        flushBlock();
         const cells = splitCells(line);
         const possibleHeaders = cells.map(label => ({ label, field: headerField(label) }));
         const recognized = possibleHeaders.filter(header => header.field);
@@ -480,17 +611,18 @@
           headers = possibleHeaders;
           continue;
         }
-        add(parseRow(line, headers), rawLine);
+        const fields = parseRow(line, headers);
+        if (fields.name && fields.item) startPendingOrder(fields, rawLine);
+        else add(fields, rawLine);
         continue;
       }
-      if (naturalOrder(line) && block.length) flush();
+      if (naturalOrder(line) && block.length) flushBlock();
       const isStatus = statusOnly(line);
-      if ((!isStatus && hasStatus) || (/^(?:(?:ten\s+)?khach(?:\s+hang)?|nguoi mua)\s*[:：]/.test(fold(line)) && block.length)) flush();
-      block.push(line);
-      blockSources.push(rawLine);
+      if ((!isStatus && hasStatus) || (/^(?:(?:ten\s+)?khach(?:\s+hang)?|nguoi mua)\s*[:：]/.test(fold(line)) && block.length)) flushBlock();
+      block.push(line); blockSources.push(rawLine);
       if (isStatus) hasStatus = true;
     }
-    flush();
+    flushAll();
     if (!drafts.length) throw new Error('Chưa thấy dòng đơn hàng. Hãy dán tên khách, sản phẩm và giá.');
     const keys = new Map();
     drafts.forEach(draft => {
