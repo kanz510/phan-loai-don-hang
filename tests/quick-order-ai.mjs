@@ -96,7 +96,7 @@ await test('authorized import reuses server keys, charges one quota and never re
  assert.ok(h.calls.filter(call=>call.url.includes('db.test')).every(call=>call.options.headers.Authorization==='Bearer user-test'));
 });
 await test('automatic candidate through server and frontend keeps gross total and separate deposit',async()=>{
- const sourceText='Lan lấy 2 cây Dior 029 giá 340k/cây, thêm túi 50k, cọc 200k, mai ship COD.';
+ const sourceText='Lan lấy Dior 029 2 cây giá 340k/cây, thêm túi 50k, cọc 200k, mai ship COD.';
  const drafts=parser.parse(sourceText).drafts,requested=flow.aiCandidates(drafts).segments;
  assert.equal(requested.length,1);
  const extracted=rawV2({sourceText,name:'Lan',items:[{parts:['Dior 029'],quantityText:'2 cây',unitPriceText:'340k/cây',lineTotalText:''},{parts:['túi'],quantityText:'',unitPriceText:'',lineTotalText:'50k'}],depositText:'cọc 200k',pay:'COD',del:'Chưa rõ',note:'mai ship COD'});
