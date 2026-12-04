@@ -287,3 +287,20 @@ test('V4 shows arithmetic in notes and opens warning cards by default', async ()
   app.click('quickOrderSave'); await flush();
   assert.equal(app.calls.saves[0][0].price, 730);
 });
+
+test('one customer with four bullet products is one quick order and does not call AI', async () => {
+  const app = boot();
+  app.paste('Nhi Khúc\t- Son Dior 001 unbox 340k\n- Son Romand 08 165k\n- Son Dior 029 unbox 340k\n- Son dưỡng dâu 50k\nTổng 895k'); await flush();
+  assert.equal(app.calls.ai.length, 0);
+  assert.equal(app.document.querySelectorAll('.qo-card').length, 1);
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1 đơn');
+  assert.match(app.byId('quickOrderTotal').textContent, /895\.000/);
+  assert.equal(app.document.querySelector('[data-qo-field="name"]').value, 'Nhi Khúc');
+  assert.equal(app.document.querySelector('[data-qo-field="item"]').value, 'Son Dior 001 unbox + Son Romand 08 + Son Dior 029 unbox + Son dưỡng dâu');
+  assert.equal(app.document.querySelector('[data-qo-field="amountVnd"]').value, '895');
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.confirms.length, 1);
+  assert.equal(app.calls.saves.length, 1);
+  assert.equal(app.calls.saves[0].length, 1);
+  assert.equal(app.calls.saves[0][0].price, 895);
+});
