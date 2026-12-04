@@ -92,6 +92,7 @@ test('validated COD collection and unresolved quantities survive AI merge into e
       verify(draft) {
         assert.equal(draft.amountVnd, null);
         assert.equal(draft.priceBasis, 'missing');
+        assert.equal(draft.del, 'Chưa giao');
         assert.match(draft.item + '\n' + draft.note, /\b2\b/);
         const issues = parser.validateDraft({ ...draft, reviewed: true });
         assert.ok(issues.some(issue => issue.code === 'missing_price'));

@@ -89,6 +89,21 @@ test('parentheses become notes and their money cannot become product price',()=>
  blocked(draft('Lan lấy Son (giá 340k)',[item('Son',{lineTotalText:'340k'})]));
 });
 
+test('omitted delivery is recovered only from a single explicit source state',()=>{
+ for(const [note,expected] of [
+  ['SHIP COD - ĐÃ ĐẶT HÀNG','Chưa giao'],['đã giao','Đã giao'],['đã hủy','Đã hủy'],
+  ['chưa giao; đã giao','Chưa rõ'],['chưa giao đã giao','Chưa rõ'],
+  ['không xác nhận đã giao','Chưa rõ'],['nếu đã giao','Chưa rõ'],['sẽ hủy đơn','Chưa rõ'],
+  ['đã giao chưa?','Chưa rõ'],['chưa chắc đã đặt hàng','Chưa rõ'],['IG đã giao','Chưa rõ']
+ ]){
+  const result=parse(draft('Lan lấy Son 340k ('+note+')',[item('Son',{lineTotalText:'340k'})]));
+  assert.equal(result.del,expected,note);assert.equal(result.pay,'Chưa rõ','payment recovery is unchanged');
+ }
+ const source='Lan lấy 2 Son dưỡng ppr 100k (SHIP COD - ĐÃ ĐẶT HÀNG)';
+ const result=parse(draft(source,[item('Son dưỡng ppr',{lineTotalText:'100k'})],{pay:'COD'}));
+ assert.equal(result.del,'Chưa giao');assert.equal(result.amountVnd,null);assert.match(result.note,/2 Son dưỡng ppr 100k/);
+});
+
 test('missing or ambiguous quantity never silently becomes a one-unit total',()=>{
  for(const phrase of ['2 cây Son','10 cây Son','100 cây Son','Son x2','Son 2x','2 Son','hai cây Son']){
   const source='Lan lấy '+phrase+' 340k';blocked(draft(source,[item('Son',{lineTotalText:'340k'})]));
