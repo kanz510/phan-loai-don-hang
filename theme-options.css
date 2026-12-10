@@ -30,3 +30,10 @@ html[data-kem-may-theme="liquid"] .account-theme-settings button.ui-theme-choice
   box-shadow:inset 0 1px 0 #fff,0 0 0 2px #ecc1d7,0 5px 15px #c0839e20
 }
 @media(max-width:540px){.account-theme-settings{padding:20px}.account-theme-settings h2{font-size:15px}}
+
+:root:not([data-kem-may-theme="liquid"]) .account-theme-settings button.ui-theme-choice[data-ui-theme-choice="default"][aria-pressed="true"] {
+  background: var(--tea-soft);
+  border-color: var(--tea);
+  color: var(--tea);
+  box-shadow: none;
+}
