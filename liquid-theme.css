@@ -311,8 +311,8 @@ body > .liquid-version[hidden] {
   }
   /* The search toolbar stays in document flow below the shared masthead. */
   .list-tools { position: static; }
-  body :is(button, .button, .app-nav a, summary, .quick-action, .commission-reminder) {
-    min-inline-size: 44px;
-    min-block-size: 44px;
+  html[data-kem-may-theme="liquid"] body :is(button, .button, .app-nav a, summary, .quick-action, .commission-reminder) {
+    min-inline-size: 44px !important;
+    min-block-size: 44px !important;
   }
 }
