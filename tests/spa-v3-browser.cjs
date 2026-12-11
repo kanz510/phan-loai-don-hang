@@ -8,7 +8,7 @@ const fixture=[
  {id:2,version:1,name:'Khách B',item:'Son YSL',price:550,commission:0,createdAt:'2026-12-10T03:00:00Z',pay:'COD',del:'Đã giao',note:''},
  {id:3,version:1,name:'Khách C',item:'Son',price:100,commission:0,createdAt:'2026-12-10T03:00:00Z',pay:'COD',del:'Đã hủy',note:''}
 ];
-const mock='window.createOrdersCloud=()=>{let rows='+JSON.stringify(fixture)+';let user={id:"mock-test",email:"test@invalid"};window.testWrites=[];return {member:async()=>({role:"admin"}),list:async()=>rows.map(x=>({...x})),commissionHistory:async()=>[],update:async(o,v)=>{const i=rows.findIndex(x=>x.id===o.id&&x.version===v);if(i<0)throw Error("conflict");rows[i]={...rows[i],...o,version:v+1};window.testWrites.push("update");return {...rows[i]};},insert:async()=>{window.testWrites.push("insert");throw Error("unexpected insert");},importOrders:async()=>{window.testWrites.push("import");throw Error("unexpected import");},client:{auth:{onAuthStateChange(){},getSession:async()=>({data:{session:user?{user,access_token:"mock"}:null}}),signOut:async()=>{user=null;return{error:null};}},channel(){return{on(){return this},subscribe(){return this}}},removeChannel(){}}}};';
+const mock='window.createOrdersCloud=()=>{let rows='+JSON.stringify(fixture)+';let user={id:"mock-test",email:"test@invalid"};window.testWrites=[];return {member:async()=>({role:"admin"}),list:async()=>rows.map(x=>({...x})),commissionHistory:async()=>[],update:async(o,v)=>{const i=rows.findIndex(x=>x.id===o.id&&x.version===v);if(i<0)throw Error("conflict");rows[i]={...rows[i],...o,version:v+1};window.testWrites.push("update");return {...rows[i]};},insert:async(o)=>{window.testWrites.push("insert");const row={...o,id:100,version:1,createdAt:"2026-12-10T03:00:00Z"};rows.push(row);return {...row};},importOrders:async()=>{window.testWrites.push("import");throw Error("unexpected import");},client:{auth:{onAuthStateChange(){},getSession:async()=>({data:{session:user?{user,access_token:"mock"}:null}}),signOut:async()=>{user=null;return{error:null};}},channel(){return{on(){return this},subscribe(){return this}}},removeChannel(){}}}};';
 (async()=>{
  const browser=await chromium.launch({channel:'chrome',headless:true});
  try{
@@ -54,10 +54,28 @@ const mock='window.createOrdersCloud=()=>{let rows='+JSON.stringify(fixture)+';l
  assert.equal(await total(),'950000');
  assert.equal(digits(await page.locator('#stats .card').nth(5).locator('b').innerText()),'30001');
  await tab('Thêm đơn').click();
+ if(process.env.SPA_ENTRY!==undefined){
+   await page.locator('#orderSheet[open]').waitFor({state:'visible'});
+   assert.equal(await page.evaluate(()=>document.body.dataset.page),'index');
+   assert.equal(await page.locator('#spa-index').isVisible(),true);
+ }
  await page.locator('#quickOrderOpen').click();
  assert.equal(await page.locator('#quickOrderPanel').isVisible(),true);
  await page.locator('#quickOrderManual').click();
  assert.equal(await page.locator('#orderForm').isVisible(),true);
+ if(process.env.SPA_ENTRY!==undefined){
+   await page.locator('#fName').fill('Khách thử');
+   await page.locator('#fItem').fill('Son thử');await page.locator('#fPrice').fill('1');
+   await page.locator('#saveButton').click();
+   await page.locator('#orderSheet[open]').waitFor({state:'hidden'});
+   assert.equal(await total(),'951000');assert.deepEqual(await page.evaluate(()=>window.testWrites),['update','insert']);
+   await page.locator('#spa-index .quick-action[href="order.html"]').click();
+   await page.locator('#orderSheet[open]').waitFor({state:'visible'});
+   await page.locator('#closeOrderSheet').click();
+   await page.locator('#orderSheet[open]').waitFor({state:'hidden'});
+   await tab('Đơn hàng').click();await tab('Thêm đơn').click();
+   assert.equal(await page.locator('#spa-order #orderForm').isVisible(),true);
+ }
  await tab('Tài khoản').click();
  assert.equal(await page.locator('#accountDetails').isVisible(),true);
  assert.equal(await page.evaluate(()=>window.__noReload),'preserved');
