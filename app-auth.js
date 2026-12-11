@@ -12,7 +12,9 @@ async function refreshOrders({silent=false}={}){
     try{auditRows=await cloud.commissionHistory();}catch(error){auditError=errorText(error);}
   }
   if(epoch!==authEpoch||seq!==refreshSeq||!authorized)return;
-  orders=parseOrders(JSON.stringify(list));dataLoaded=true;
+  // cloud.list already returns fresh plain records; validate without JSON roundtrip.
+  if(!Array.isArray(list)||!list.every(validOrder)||new Set(list.map(o=>o.id)).size!==list.length)throw new Error('Dữ liệu không hợp lệ');
+  orders=list;dataLoaded=true;
   commissionAuditRows=auditRows;commissionAuditReady=!auditError;commissionAuditError=auditError;
   render();warning('');
   if($('syncStatus'))$('syncStatus').textContent='Đã đồng bộ · '+new Date().toLocaleTimeString('vi-VN');
@@ -32,7 +34,7 @@ async function applySession(session){
  $('accessPanel').hidden=true;$('sharedApp').hidden=false;
 await refreshOrders();if(epoch!==authEpoch)return;
  channel=cloud.client.channel('shared-orders').on('postgres_changes',{event:'*',schema:'public',table:'orders'},()=>{if(!busy)refreshOrders({silent:true});}).subscribe();
- pollTimer=setInterval(()=>{if(!document.hidden&&!busy)refreshOrders({silent:true});},15000);
+ pollTimer=setInterval(()=>{if(!document.hidden&&!busy)refreshOrders({silent:true});},60000);
  }catch(error){if(epoch!==authEpoch)return;setText('authStatus',errorText(error));setText('accessTitle','Chưa thể truy cập');setText('accessStatus',errorText(error));if($('accessAccount'))$('accessAccount').href=loginRoute();}
 }
 async function startCloud(){
