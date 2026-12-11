@@ -1,0 +1,448 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#18584d"><title>Bản thử SPA · Quản lý đơn hàng của May</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" id="liquidThemeStylesheet" href="liquid-theme.css" media="not all"><script src="theme-switcher.js"></script><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@500&amp;display=swap"><style>[hidden]{display:none!important}.preview-note{font-size:12px;padding:8px 12px;margin:0 0 12px;border:1px solid #dfc78d;background:#fff8e7;color:#71511c;border-radius:10px}</style></head><body data-page="index"><header><div class="header-inner"><a class="brand" href="index.html"><div class="logo" aria-hidden="true" style="background:none;box-shadow:none"><img src="kem-may-logo.svg" alt="" width="48" height="48" style="width:100%;height:100%;object-fit:contain;border-radius:14px"></div><div><h1>Quản lý đơn hàng của May <img class="may-heart" src="assets/may-heart.webp" alt="" aria-hidden="true" width="28" height="28"></h1><p>Gọn đơn hàng. Rõ thanh toán. Dễ theo dõi.</p></div></a></div><nav class="app-nav" aria-label="Điều hướng chính"><a href="index.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="icons.svg#grid"></use></svg>Tổng quan</a><a href="orders.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#bag"></use></svg>Đơn hàng</a><a href="order.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#plus"></use></svg>Thêm đơn</a><a href="account.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#user"></use></svg>Tài khoản</a></nav></header><main id="main"><p class="preview-note">BẢN THỬ SPA · 48 đơn minh họa · Không sử dụng dữ liệu thật</p><div id="sharedApp"><div id="previewDashboard"><div id="previewDashboardWarning" class="banner" role="alert" hidden></div><section class="dashboard" aria-labelledby="dashboardTitle"><div class="page-heading may-welcome" id="mayWelcome"><div class="may-welcome-copy"><span class="may-welcome-brand">KEM &amp; MAY</span><h2 id="dashboardTitle">Hôm nay của May <span><img class="may-heart" src="assets/may-heart.webp" alt="" aria-hidden="true" width="28" height="28"></span></h2><p class="may-welcome-date"><span id="mayWeekday"></span><br><span id="mayCalendar"></span></p></div><figure class="may-welcome-photo"><img src="assets/may-kem-welcome.webp" alt="May ôm Kem, chú poodle nâu" width="552" height="614" decoding="async"><figcaption>Kem &amp; May ♡</figcaption></figure></div><div class="cards" id="stats"></div><h3 class="section-label">Thao tác nhanh</h3><div class="quick-actions"><a class="quick-action" href="orders.html"><span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#bag"></use></svg></span><svg class="icon quick-arrow" aria-hidden="true"><use href="icons.svg#arrow"></use></svg><b>Danh sách đơn hàng</b><span>Tìm, lọc và cập nhật đơn.</span></a><a class="quick-action" href="order.html"><span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#plus"></use></svg></span><svg class="icon quick-arrow" aria-hidden="true"><use href="icons.svg#arrow"></use></svg><b>Thêm đơn mới</b><span>Nhập khách, hàng và thanh toán.</span></a><a class="quick-action" href="orders.html?del=Ch%C6%B0a%20giao"><span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#clock"></use></svg></span><svg class="icon quick-arrow" aria-hidden="true"><use href="icons.svg#arrow"></use></svg><b>Đơn chưa giao</b><span>Xem các đơn đang chờ giao.</span></a><a class="quick-action quick-cancel" href="orders.html?del=%C4%90%C3%A3%20h%E1%BB%A7y"><span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#cancel"></use></svg></span><svg class="icon quick-arrow" aria-hidden="true"><use href="icons.svg#arrow"></use></svg><b>Đơn đã hủy</b><span>Tra cứu và đối chiếu đơn hủy.</span></a></div><a class="commission-reminder" id="commissionReminder" href="orders.html?commission=unreceived" hidden><span id="commissionReminderText">May ơi, còn <strong id="commissionReminderCount"></strong> chưa nhận hoa hồng nhé!!!</span><img class="commission-reminder-heart" src="assets/may-heart.webp" alt="trái tim" width="22" height="22"></a></section></div><div id="previewOrders" hidden><div class="shared-top"><p class="shared-status" id="syncStatus" role="status" aria-live="polite"></p><button type="button" class="secondary" id="refreshButton"><svg class="icon" aria-hidden="true"><use href="icons.svg#refresh"></use></svg>Cập nhật</button></div><div id="storageWarning" class="banner" role="alert" hidden></div><div class="page-heading"><div><div class="eyebrow">Quản lý đơn hàng</div><h2 id="pageTitle">Danh sách đơn hàng</h2></div><div class="overview-actions"><button type="button" class="secondary" id="exportButton"><svg class="icon" aria-hidden="true"><use href="icons.svg#download"></use></svg>Xuất tất cả CSV</button><a class="button" id="addOrder" href="order.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#plus"></use></svg>Thêm đơn</a></div></div><p class="list-summary" id="statsSummary"></p><details class="panel date-filter-panel" id="timeFilters"><summary><span><svg class="icon" aria-hidden="true"><use href="icons.svg#calendar"></use></svg> Lọc theo thời gian</span><span id="dateFilterSummary">Tất cả thời gian</span></summary><div class="date-filter-content"><p class="hint">Theo ngày tạo đơn · Giờ Việt Nam (UTC+7)</p><div class="date-filter-grid"><div class="field"><label for="fDateMode">Chế độ lọc</label><select id="fDateMode"><option value="all">Tất cả thời gian</option><option value="month">Theo tháng / năm</option><option value="range">Theo khoảng ngày</option></select></div><div id="monthFields" class="date-fields" hidden><div class="field"><label for="fMonth">Tháng</label><select id="fMonth"><option value="">Cả năm</option><option value="01">Tháng 1</option><option value="02">Tháng 2</option><option value="03">Tháng 3</option><option value="04">Tháng 4</option><option value="05">Tháng 5</option><option value="06">Tháng 6</option><option value="07">Tháng 7</option><option value="08">Tháng 8</option><option value="09">Tháng 9</option><option value="10">Tháng 10</option><option value="11">Tháng 11</option><option value="12">Tháng 12</option></select></div><div class="field"><label for="fYear">Năm</label><input id="fYear" type="number" min="1970" max="9999" step="1" placeholder="2026" inputmode="numeric"></div></div><div id="rangeFields" class="date-fields" hidden><div class="field"><label for="fFrom">Từ ngày</label><input id="fFrom" type="date" min="1970-01-01" max="9999-12-31"></div><div class="field"><label for="fTo">Đến ngày</label><input id="fTo" type="date" min="1970-01-01" max="9999-12-31"></div></div></div><p class="date-error" id="dateFilterError" role="alert" hidden></p></div></details><section class="panel order-list" aria-labelledby="listTitle"><div class="list-tools"><div class="panel-head"><h3 id="listTitle" tabindex="-1">Danh sách đơn hàng <span class="count" id="resultCount" aria-live="polite"></span></h3><div class="toolbar-actions"><nav class="pagination" id="pagerTop" aria-label="Phân trang đầu danh sách"></nav></div></div>
+<div class="compact-search"><div class="field search"><label for="q">Tìm kiếm</label><input id="q" type="search" placeholder="Tên khách hoặc hàng mua…"></div><details class="more-filters" id="moreFilters"><summary>Bộ lọc <span id="moreFilterSummary"></span></summary><div class="controls"><div class="field"><label for="fSort">Sắp xếp</label><select id="fSort"><option value="newest">Mới nhất</option><option value="oldest">Cũ nhất</option><option value="amount-asc">Số tiền thấp đến cao</option><option value="amount-desc">Số tiền cao đến thấp</option></select></div><div class="field"><label for="fDel">Giao hàng</label><select id="fDel"><option value="all">Tất cả trạng thái</option><option>Đã giao</option><option>Chưa giao</option><option>Chưa rõ</option><option>Đã hủy</option></select></div><div class="filter-reset"><button class="secondary" type="button" id="clearFilters">Xóa bộ lọc</button></div></div></details></div>
+<div class="status-filters" role="group" aria-label="Lọc nhanh đơn hàng"><button type="button" class="status-filter" data-delivery-filter="all" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#bag"></use></svg>Tất cả<span class="filter-count" aria-hidden="true">0</span></button><button type="button" class="status-filter" data-delivery-filter="Chưa giao" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#clock"></use></svg>Chưa giao<span class="filter-count" aria-hidden="true">0</span></button><button type="button" class="status-filter" data-delivery-filter="Đã giao" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#check"></use></svg>Đã giao<span class="filter-count" aria-hidden="true">0</span></button><button type="button" class="status-filter" data-delivery-filter="Đã hủy" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#cancel"></use></svg>Đã hủy<span class="filter-count" aria-hidden="true">0</span></button><button type="button" class="status-filter commission-filter" id="unreceivedCommissionFilter" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#wallet"></use></svg>Chưa Hoa Hồng<span class="filter-count" aria-hidden="true">0</span></button></div></div><div class="table-wrap"><table aria-label="Danh sách đơn hàng"><thead><tr><th scope="col">Khách hàng / Hàng mua</th><th scope="col">Ngày tạo</th><th scope="col">Thanh toán</th><th scope="col">Số tiền</th><th scope="col">Hoa hồng đã nhận</th><th scope="col">Trạng thái</th><th scope="col">Ghi chú</th><th scope="col">Thao tác</th></tr></thead><tbody id="rows"></tbody></table></div><div class="list-footer"><p id="listSummary"></p><nav class="pagination" id="pagerBottom" aria-label="Phân trang cuối danh sách"></nav></div></section></div></div></main><div class="toast" id="notification" role="status" aria-live="polite"></div><script>/* Shared formatting, validation and DOM helpers; no network or persistence side effects. */
+const $=id=>document.getElementById(id);
+function createIcon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.classList.add('icon');svg.setAttribute('aria-hidden','true');const use=document.createElementNS('http://www.w3.org/2000/svg','use');use.setAttribute('href','icons.svg#'+name);svg.append(use);return svg;}
+
+const setText=(id,text)=>{if($(id)){$(id).textContent=text;if(id==='saveButton')$(id).prepend(createIcon('save'));}};
+const bind=(id,event,handler)=>$(id)?.addEventListener(event,handler);
+function safeRoute(candidate,allowed,fallback){try{const url=new URL(candidate,location.href);if(url.origin!==location.origin)return fallback;for(const filename of allowed){if(url.pathname===new URL(filename,location.href).pathname)return filename+url.search;}return fallback;}catch{return fallback;}}
+
+const PAY=['Chưa rõ','CK','COD','Tiền mặt','Chưa thanh toán'], DEL=['Chưa rõ','Đã giao','Chưa giao','Đã hủy'];
+
+const ORDER_TIME_ZONE='Asia/Ho_Chi_Minh';
+const orderDateFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:ORDER_TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit'});
+function orderDateKey(order){if(!order.createdAt)return '';const date=new Date(order.createdAt);if(!Number.isFinite(date.getTime()))return '';const parts=Object.fromEntries(orderDateFormatter.formatToParts(date).map(p=>[p.type,p.value]));return `${parts.year}-${parts.month}-${parts.day}`;}
+function validDateKey(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const [y,m,d]=value.split('-').map(Number);if(y<1970||y>9999)return false;const date=new Date(Date.UTC(y,m-1,d));return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d;}
+function displayDate(key){return validDateKey(key)?key.split('-').reverse().join('/'):'Chưa rõ';}
+
+function validOrder(o){return o&&Number.isSafeInteger(o.version)&&o.version>0&&((typeof o.id==='number'&&Number.isSafeInteger(o.id))||(typeof o.id==='string'&&o.id.length>0))&&typeof o.name==='string'&&!!o.name.trim()&&typeof o.item==='string'&&!!o.item.trim()&&typeof o.price==='number'&&Number.isFinite(o.price)&&o.price>=0&&o.price<=9000000000&&Number.isSafeInteger(o.commission)&&o.commission>=0&&o.commission<=9000000000000&&PAY.includes(o.pay)&&DEL.includes(o.del)&&(o.note===undefined||typeof o.note==='string');}
+function parseOrders(raw){const data=JSON.parse(raw);if(!Array.isArray(data)||!data.every(validOrder)||new Set(data.map(o=>o.id)).size!==data.length)throw new Error('Dữ liệu không hợp lệ');return data;}
+
+const fmt=n=>new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND',maximumFractionDigits:0}).format(Math.round(n*1000));
+const fmtCommission=n=>new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND',maximumFractionDigits:0}).format(n);
+// The form uses thousands of dong; persistence, totals and CSV use whole VND.
+function commissionInputToVnd(value){const text=String(value).trim();if(!text)return 0;if(!/^(?:\d+(?:\.\d{0,3})?|\.\d{1,3})$/.test(text))return NaN;const [whole,fraction='']=text.split('.');const amount=BigInt(whole||'0')*1000n+BigInt(fraction.padEnd(3,'0')||'0');return amount<=9000000000000n?Number(amount):NaN;}
+function commissionVndToInput(amount){const value=BigInt(amount);const whole=value/1000n;const fraction=String(value%1000n).padStart(3,'0').replace(/0+$/,'');return String(whole)+(fraction?'.'+fraction:'');}
+const sumCommissions=list=>list.reduce((sum,o)=>sum+BigInt(o.commission),0n);
+const normalize=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().trim();
+
+
+let page='index',orders=Array.from({length:48},(_,i)=>({id:i+1,version:1,name:['Khách mẫu An','Khách mẫu Linh','Khách mẫu Mai','Khách mẫu Vy','Khách mẫu Hà','Khách mẫu Nhi'][i%6]+' '+(i+1),item:['Son Dior 009 fullbox','Son YSL 11 + túi','Phấn má Dior 002','Son Dior 029 unbox','Nước hoa mini','Son Chanel 154'][i%6],price:[550,730,690,340,950,420][i%6],commission:i%3===0?82500:0,createdAt:new Date(Date.now()-i*86400000).toISOString(),pay:i%2?'COD':'CK',del:i%7===0?'Đã hủy':i%3===0?'Đã giao':'Chưa giao',note:i%4===0?'Đơn minh họa':''}));
+let authorized=true,dataLoaded=true,busy=false,authEpoch=1,refreshSeq=0,currentPage=1,unreceivedCommissionOnly=false,commissionAuditReady=false,commissionAuditRows=[],commissionAuditError='';
+const PAGE_SIZE=10,params=new URLSearchParams();
+function listRoute(){return 'spa-preview.html#orders';}
+function notify(message){const n=document.getElementById('notification');n.textContent=message;clearTimeout(notify.timer);notify.timer=setTimeout(()=>n.textContent='',3500);}
+function setBusy(v){busy=v;}
+function errorText(e){return e.message||String(e);}
+const cloud={update:async(o)=>({...o,version:o.version+1}),remove:async()=>{}};
+
+// Pham vi thong ke chi anh huong den trang Tong quan, khong thay doi du lieu don hang.
+const STATS_RANGE_KEY = 'stats-range-v1';
+const COMMISSION_DATE_MODE_KEY='commission-by-received-date-v1';
+function commissionDateMode(){try{return localStorage.getItem(COMMISSION_DATE_MODE_KEY)==='true';}catch{return false;}}
+function saveCommissionDateMode(value){try{localStorage.setItem(COMMISSION_DATE_MODE_KEY,String(value));return true;}catch{return false;}}
+function latestCommissionEvents(rows) {
+  const latest=new Map();
+  for(const entry of rows){
+    if(!entry||!['INSERT','UPDATE'].includes(entry.action))continue;
+    const before=Number(entry.before_data?.commission_amount??0);
+    const after=Number(entry.after_data?.commission_amount??0);
+    if(!Number.isSafeInteger(before)||!Number.isSafeInteger(after)||before===after)continue;
+    const timestamp=Date.parse(entry.recorded_at||'');
+    if(!Number.isFinite(timestamp))continue;
+    const key=String(entry.order_id),previous=latest.get(key),sequence=Number(entry.id)||0;
+    if(!previous||timestamp>previous.timestamp||(timestamp===previous.timestamp&&sequence>previous.sequence))
+      latest.set(key,{timestamp,sequence,amount:after});
+  }
+  return latest;
+}
+function commissionByHistory(allOrders,history,range) {
+  const events=latestCommissionEvents(history),hasRange=Boolean(range.from||range.to);
+  let total=0n,missing=0;
+  for(const order of allOrders){
+    if(order.commission<=0)continue;
+    const event=events.get(String(order.id));
+    if(!event||event.amount!==order.commission){missing++;continue;}
+    const key=orderDateKey({createdAt:new Date(event.timestamp).toISOString()});
+    if(!hasRange||((!range.from||key>=range.from)&&(!range.to||key<=range.to)))
+      total+=BigInt(order.commission);
+  }
+  if(!hasRange)return {total:sumCommissions(allOrders),missing};
+  return {total,missing};
+}
+
+
+function loadStatsRange() {
+  const empty = { from: '', to: '' };
+  try {
+    const saved = JSON.parse(localStorage.getItem(STATS_RANGE_KEY) || '{}');
+    if (!saved || typeof saved !== 'object') return empty;
+
+    const from = validDateKey(saved.from) ? saved.from : '';
+    const to = validDateKey(saved.to) ? saved.to : '';
+    // Bao ve giao dien neu localStorage bi ghi mot khoang ngay khong hop le.
+    if (from && to && from > to) return empty;
+    return { from, to };
+  } catch {
+    return empty;
+  }
+}
+
+function saveStatsRange(from, to) {
+  try {
+    if (from || to) {
+      localStorage.setItem(STATS_RANGE_KEY, JSON.stringify({ from, to }));
+    } else {
+      localStorage.removeItem(STATS_RANGE_KEY);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function inStatsRange(order, range) {
+  // Khong gioi han: van tinh ca don cu khong co ngay tao, nhu truoc day.
+  if (!range.from && !range.to) return true;
+
+  // orderDateKey chuyen createdAt sang ngay theo gio Viet Nam (YYYY-MM-DD).
+  const key = orderDateKey(order);
+  if (!validDateKey(key)) return false;
+  return (!range.from || key >= range.from) && (!range.to || key <= range.to);
+}
+
+function statsRangeLabel(range) {
+  if (range.from && range.to) {
+    return `${displayDate(range.from)} – ${displayDate(range.to)}`;
+  }
+  if (range.from) return `Từ ${displayDate(range.from)}`;
+  if (range.to) return `Đến ${displayDate(range.to)}`;
+  return 'Tất cả thời gian';
+}
+
+function initStatsRangeSettings() {
+  if (document.body.dataset.page !== 'account' || $('statsRangeSettings')) return;
+  const anchor = document.querySelector('.account-theme-settings');
+  if (!anchor || typeof anchor.before !== 'function') return;
+
+  const section = document.createElement('section');
+  section.className = 'panel stats-range-settings';
+  section.id = 'statsRangeSettings';
+  section.setAttribute('aria-labelledby', 'statsRangeTitle');
+  section.innerHTML = `
+    <div class="stats-range-intro">
+      <div class="stats-range-heading">
+        <svg class="icon" aria-hidden="true"><use href="icons.svg#calendar"></use></svg>
+        <h2 id="statsRangeTitle">Phạm vi thống kê</h2>
+      </div>
+      <p>Chọn khoảng thời gian hiển thị trên Tổng quan.</p>
+    </div>
+    <div class="date-fields stats-date-fields">
+      <div class="field">
+        <label for="statsFrom">Từ ngày</label>
+        <div class="stats-date-control">
+          <span class="stats-date-display is-placeholder" id="statsFromDisplay" aria-hidden="true">dd/mm/yyyy</span>
+          <input id="statsFrom" type="date" min="1970-01-01" aria-label="Từ ngày">
+        </div>
+      </div>
+      <div class="field">
+        <label for="statsTo">Đến ngày</label>
+        <div class="stats-date-control">
+          <span class="stats-date-display is-placeholder" id="statsToDisplay" aria-hidden="true">dd/mm/yyyy</span>
+          <input id="statsTo" type="date" min="1970-01-01" aria-label="Đến ngày">
+        </div>
+      </div>
+    </div>
+    <label for="commissionDateMode" class="commission-date-row">
+      <span>Hoa hồng theo ngày nhận</span>
+      <input id="commissionDateMode" type="checkbox" role="switch" class="stats-date-switch">
+    </label>
+    <div class="form-actions stats-range-actions">
+      <button type="button" id="statsRangeSave">Lưu</button>
+      <button type="button" class="secondary" id="statsRangeClear">Xem tất cả</button>
+    </div>
+    <p id="statsRangeStatus" class="stats-range-status hint" role="status" aria-live="polite"></p>
+  `;
+  anchor.before(section);
+
+  const fromInput = $('statsFrom');
+  const toInput = $('statsTo');
+  const status = $('statsRangeStatus');
+  const savedRange = loadStatsRange();
+  fromInput.value = savedRange.from;
+  toInput.value = savedRange.to;
+  const updateDateLabels = () => {
+    for (const [input, displayId] of [[fromInput, 'statsFromDisplay'], [toInput, 'statsToDisplay']]) {
+      const display = $(displayId);
+      if (!display) continue;
+      const valid = validDateKey(input.value);
+      display.textContent = valid ? displayDate(input.value) : 'dd/mm/yyyy';
+      display.classList.toggle('is-placeholder', !valid);
+    }
+  };
+  for (const input of [fromInput, toInput]) {
+    input.addEventListener('input', updateDateLabels);
+    input.addEventListener('change', updateDateLabels);
+    // Native date selection remains available behind the consistent dd/mm/yyyy label.
+    input.addEventListener('click', () => {
+      if (typeof input.showPicker === 'function') {
+        try { input.showPicker(); } catch { /* iOS already opened its native picker. */ }
+      }
+    });
+  }
+  updateDateLabels();
+  const showActiveRange = () => {
+    status.textContent = `Đang áp dụng: ${statsRangeLabel(loadStatsRange())}.`;
+  };
+  showActiveRange();
+
+  const toggle=$('commissionDateMode');
+  toggle.checked=commissionDateMode();
+  toggle.addEventListener('change', () => {
+    if(!saveCommissionDateMode(toggle.checked)){
+      toggle.checked=!toggle.checked;
+      status.textContent='Không lưu được cài đặt.';
+      return;
+    }
+    showActiveRange();
+  });
+  $('statsRangeSave').addEventListener('click', () => {
+    const from = fromInput.value;
+    const to = toInput.value;
+    if (fromInput.validity.badInput || toInput.validity.badInput ||
+        (from && !validDateKey(from)) || (to && !validDateKey(to))) {
+      status.textContent = 'Vui lòng chọn ngày hợp lệ.';
+      return;
+    }
+    if (from && to && from > to) {
+      status.textContent = 'Ngày bắt đầu không được sau ngày kết thúc.';
+      return;
+    }
+    if (!saveStatsRange(from, to)) {
+      status.textContent = 'Không lưu được trên thiết bị này. Hãy kiểm tra quyền lưu trữ của trình duyệt.';
+      return;
+    }
+    status.textContent = `Đã lưu: ${statsRangeLabel({ from, to })}.`;
+  });
+
+  $('statsRangeClear').addEventListener('click', () => {
+    if (!saveStatsRange('', '')) {
+      status.textContent = 'Không xóa được phạm vi đã lưu. Hãy kiểm tra quyền lưu trữ của trình duyệt.';
+      return;
+    }
+    fromInput.value = '';
+    toInput.value = '';
+    updateDateLabels();
+    showActiveRange();
+  });
+}
+
+function renderWelcomeDate() {
+  if (!$('mayWeekday') || !$('mayCalendar')) return;
+  const now = new Date();
+  const weekday = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: ORDER_TIME_ZONE,
+    weekday: 'long'
+  }).format(now);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('vi-VN', {
+    timeZone: ORDER_TIME_ZONE,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  }).formatToParts(now).map(part => [part.type, part.value]));
+  $('mayWeekday').textContent = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  $('mayCalendar').textContent = `Ngày ${parts.day} tháng ${parts.month} năm ${parts.year}`;
+}
+
+function renderStats(list, total) {
+  renderWelcomeDate();
+
+  // Nhac hoa hong dung tat ca don hang, KHONG ap dung pham vi thong ke.
+  if ($('commissionReminder')) {
+    $('commissionReminder').hidden = !authorized || !dataLoaded;
+    if (authorized && dataLoaded) {
+      const count = orders.filter(order => order.commission === 0).length;
+      const text = `${count} đơn`;
+      if ($('commissionReminderCount').textContent !== text) {
+        $('commissionReminderCount').textContent = text;
+      }
+    }
+  }
+
+  const range = loadStatsRange();
+  const filtered = Boolean(range.from || range.to);
+  const rangeText = statsRangeLabel(range);
+  const scoped = orders.filter(order => inStatsRange(order, range));
+
+  const rangeTotal = scoped
+    .filter(order => order.del !== 'Đã hủy')
+    .reduce((sum, order) => sum + order.price, 0);
+  const delivered = scoped.filter(order => order.del === 'Đã giao').length;
+  const undelivered = scoped.filter(order => order.del === 'Chưa giao').length;
+  const cancelled = scoped.filter(order => order.del === 'Đã hủy').length;
+  const unknown = scoped.length - delivered - undelivered - cancelled;
+
+  // Gia don la nghin dong; doi sang VND mot lan truoc khi tinh hoa hong 15%.
+  const unreceivedOrderValue = scoped
+    .filter(order => order.commission === 0)
+    .reduce((sum, order) => sum + BigInt(Math.round(order.price * 1000)), 0n);
+  const dateMode=commissionDateMode();
+  const audit=dateMode&&commissionAuditReady?commissionByHistory(orders,commissionAuditRows,range):null;
+  const receivedCommission=dateMode?(audit?.total??0n):sumCommissions(scoped);
+  const estimatedCommission = sumCommissions(scoped) + (unreceivedOrderValue * 15n + 50n) / 100n;
+
+  const stats = [
+    ['Tổng đơn hàng', scoped.length, filtered ? `Trong ${rangeText}` : 'Tất cả đơn đã lưu'],
+    ['Tổng giá trị đơn', fmt(rangeTotal), 'Không tính các đơn đã hủy'],
+    ['Đã giao', delivered, 'Đơn hoàn thành giao hàng'],
+    ['Chưa giao', undelivered, `${unknown} đơn chưa rõ trạng thái`],
+    ['Đã hủy', cancelled, 'Đơn được giữ lại để đối chiếu'],
+    ['Hoa hồng đã nhận', dateMode&&!commissionAuditReady?'—':fmtCommission(receivedCommission),
+      dateMode&&!commissionAuditReady?'Không tải được lịch sử hoa hồng. Hãy tải lại trang.':
+      'Tổng hoa hồng dự kiến: '+fmtCommission(estimatedCommission)]
+  ];
+
+  if ($('stats')) {
+    $('stats').replaceChildren(...stats.map(([title, value, detail], index) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      if (index === 4) card.dataset.stat = 'cancelled';
+      if (index === 5) card.dataset.stat = 'commission';
+
+      const marker = document.createElement('span');
+      marker.className = 'stat-icon';
+      marker.append(createIcon(['bag', 'wallet', 'check', 'clock', 'cancel', 'wallet'][index]));
+      card.append(marker);
+
+      for (const [tag, text] of [['span', title], ['b', value], ['small', detail]]) {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        card.append(node);
+      }
+      return card;
+    }));
+  }
+
+  if ($('statsSummary')) {
+    $('statsSummary').textContent = `${scoped.length} đơn${filtered ? ` (${rangeText})` : ''}` +
+      ` · Giá trị chưa hủy: ${fmt(rangeTotal)} · ${undelivered} chưa giao · ${cancelled} đã hủy`;
+  }
+}
+
+initStatsRangeSettings();
+
+function updateListUrl(){if(page!=='orders')return;const query=new URLSearchParams();if($('q').value)query.set('q',$('q').value);if($('fSort').value!=='newest')query.set('sort',$('fSort').value);if($('fDel').value!=='all')query.set('del',$('fDel').value);if(unreceivedCommissionOnly)query.set('commission','unreceived');appendDateParams(query);if(currentPage>1)query.set('page',currentPage);history.replaceState(null,'','orders.html'+(query.size?'?'+query:''));if($('addOrder'))$('addOrder').href='order.html?returnTo='+encodeURIComponent(listRoute());}
+
+function dateFilter(){
+ if(page!=='orders')return {mode:'all',error:''};
+ const mode=$('fDateMode').value,year=$('fYear').value,month=$('fMonth').value,from=$('fFrom').value,to=$('fTo').value;let error='';
+ if(mode==='month'&&(!/^\d{4}$/.test(year)||Number(year)<1970||Number(year)>9999))error='Vui lòng nhập năm từ 1970 đến 9999.';
+ if(mode==='range'&&((from&&!validDateKey(from))||(to&&!validDateKey(to))))error='Vui lòng chọn ngày hợp lệ.';
+ if(mode==='range'&&from&&to&&from>to)error='Ngày bắt đầu phải trước hoặc trùng ngày kết thúc.';
+ return {mode,year,month,from,to,error};
+}
+function appendDateParams(query){const f=dateFilter();if(f.mode==='month'){query.set('time','month');query.set('year',f.year);if(f.month)query.set('month',Number(f.month));}if(f.mode==='range'){query.set('time','range');if(f.from)query.set('from',f.from);if(f.to)query.set('to',f.to);}}
+function matchesDate(order,f){if(f.error)return false;if(f.mode==='all'||(f.mode==='range'&&!f.from&&!f.to))return true;const key=orderDateKey(order);if(!validDateKey(key))return false;if(f.mode==='month')return key.slice(0,4)===f.year&&(!f.month||key.slice(5,7)===f.month);return (!f.from||key>=f.from)&&(!f.to||key<=f.to);}
+function renderDateFilter(){if(page!=='orders')return;const f=dateFilter();$('monthFields').hidden=f.mode!=='month';$('rangeFields').hidden=f.mode!=='range';$('dateFilterError').textContent=f.error;$('dateFilterError').hidden=!f.error;let text='Tất cả thời gian';if(f.mode==='month')text=f.month?`Tháng ${Number(f.month)}/${f.year}`:`Năm ${f.year}`;if(f.mode==='range')text=f.from&&f.to?`${displayDate(f.from)} – ${displayDate(f.to)}`:f.from?`Từ ${displayDate(f.from)}`:f.to?`Đến ${displayDate(f.to)}`:'Chọn khoảng ngày';$('dateFilterSummary').textContent=f.error?'Kiểm tra ngày đã chọn':text;}
+function initDateFilters(){if(page!=='orders')return;const currentYear=orderDateKey({createdAt:new Date().toISOString()}).slice(0,4);$('fYear').value=params.get('year')||currentYear;const month=Number(params.get('month'));$('fMonth').value=Number.isInteger(month)&&month>=1&&month<=12?String(month).padStart(2,'0'):'';for(const [id,key] of [['fFrom','from'],['fTo','to']])if(validDateKey(params.get(key)||''))$(id).value=params.get(key);if(['month','range'].includes(params.get('time'))){$('fDateMode').value=params.get('time');$('timeFilters').open=true;}renderDateFilter();}
+function compareOrders(a,b,mode='newest'){
+ const at=Date.parse(a.createdAt),bt=Date.parse(b.createdAt);
+ const dateOrder=Number.isFinite(at)&&Number.isFinite(bt)?(mode==='oldest'?at-bt:bt-at):Number.isFinite(at)?-1:Number.isFinite(bt)?1:0;
+ const tie=String(b.id).localeCompare(String(a.id),'en',{numeric:true});
+ return (mode==='amount-asc'?a.price-b.price:mode==='amount-desc'?b.price-a.price:0)||dateOrder||tie;
+}
+function filteredOrders(){const q=normalize($('q')?.value||''),fd=$('fDel')?.value||'all';const f=dateFilter();return orders.filter(o=>matchesDate(o,f)&&(!unreceivedCommissionOnly||o.commission===0)&&(fd==='all'||o.del===fd)&&normalize(o.name+' '+o.item).includes(q)).sort((a,b)=>compareOrders(a,b,$('fSort')?.value||'newest'));}
+function cell(row,label,text,className){const td=document.createElement('td');td.dataset.label=label;if(text!==undefined)td.textContent=text;if(className)td.className=className;row.append(td);return td;}
+function renderPagination(totalPages){
+ for(const id of ['pagerTop','pagerBottom']){const nav=$(id);nav.replaceChildren();for(const [text,delta,disabled] of [['← Trước',-1,currentPage===1],['Sau →',1,currentPage===totalPages]]){const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=text;button.disabled=disabled;button.addEventListener('click',()=>{currentPage+=delta;render();document.querySelector('.order-list').scrollIntoView({block:'start'});const buttons=$('pagerTop').querySelectorAll('button');const target=buttons[delta===1?1:0];(target.disabled?buttons[delta===1?0:1]:target).focus({preventScroll:true});});if(delta===1){const status=document.createElement('span');status.textContent=`Trang ${currentPage} / ${totalPages}`;status.setAttribute('aria-live','polite');nav.append(status);}nav.append(button);}}
+}
+
+function renderOrderList(list,total){
+ if(!$('rows'))return;renderDateFilter();
+ for(const chip of document.querySelectorAll('[data-delivery-filter]')){const value=chip.dataset.deliveryFilter;chip.setAttribute('aria-pressed',String(value===$('fDel').value&&(value!=='all'||!unreceivedCommissionOnly)));chip.querySelector('.filter-count').textContent=value==='all'?orders.length:orders.filter(o=>o.del===value).length;}
+
+ const commissionChip=$('unreceivedCommissionFilter');if(commissionChip){commissionChip.setAttribute('aria-pressed',String(unreceivedCommissionOnly));commissionChip.querySelector('.filter-count').textContent=orders.filter(o=>o.commission===0).length;}
+
+ const totalPages=Math.max(1,Math.ceil(list.length/PAGE_SIZE));currentPage=Math.min(Math.max(1,currentPage),totalPages);const start=(currentPage-1)*PAGE_SIZE;const pageOrders=list.slice(start,start+PAGE_SIZE);renderPagination(totalPages);updateListUrl();
+ $('resultCount').textContent=`${list.length} / ${orders.length} đơn`;
+ $('listSummary').textContent=`${list.length?start+1:0}–${Math.min(start+PAGE_SIZE,list.length)} / ${list.length} đơn khớp lọc · ${fmt(total)} (không tính đơn hủy) · Hoa hồng đã nhận: ${fmtCommission(sumCommissions(list))}`;
+ const fragment=document.createDocumentFragment();
+ for(const o of pageOrders){const row=document.createElement('tr');row.dataset.date=orderDateKey(o);row.dataset.delivery=o.del==='Đã giao'?'delivered':o.del==='Chưa giao'?'pending':o.del==='Đã hủy'?'cancelled':'unknown';const customer=cell(row,'Khách hàng / Hàng mua');const name=document.createElement('span');name.className='customer';name.textContent=o.name;const item=document.createElement('span');item.className='item';item.textContent=o.item;customer.append(name,item);cell(row,'Ngày tạo',displayDate(orderDateKey(o)),'order-date');cell(row,'Thanh toán',o.pay);cell(row,'Số tiền',fmt(o.price),'money');cell(row,'Hoa hồng đã nhận',fmtCommission(o.commission),'money commission-money');const delivery=cell(row,'Trạng thái');const tag=document.createElement('span');tag.className='tag '+(o.del==='Đã giao'?'done':o.del==='Chưa giao'?'not':o.del==='Đã hủy'?'cancelled':'');tag.textContent=o.del;tag.prepend(createIcon(o.del==='Đã giao'?'check':o.del==='Chưa giao'?'clock':o.del==='Đã hủy'?'cancel':'help'));delivery.append(tag);cell(row,'Ghi chú',o.note||'—','note');const actions=cell(row,'Thao tác');const group=document.createElement('div');group.className='actions';const edit=document.createElement('a');edit.className='button secondary';edit.textContent='Sửa';edit.prepend(createIcon('edit'));edit.href='order.html?id='+encodeURIComponent(o.id)+'&returnTo='+encodeURIComponent(listRoute());edit.setAttribute('aria-label','Sửa đơn của '+o.name);group.append(edit);if(o.del==='Chưa giao'){const deliver=document.createElement('button');deliver.type='button';deliver.className='deliver-order';deliver.textContent='Đã giao';deliver.disabled=busy;deliver.prepend(createIcon('check'));deliver.setAttribute('aria-label','Đánh dấu đã giao đơn của '+o.name);deliver.addEventListener('click',()=>markDelivered(o.id));group.prepend(deliver);}if(o.del!=='Đã hủy'){const cancel=document.createElement('button');cancel.type='button';cancel.className='cancel-order';cancel.textContent='Hủy đơn';cancel.prepend(createIcon('cancel'));cancel.setAttribute('aria-label','Hủy đơn của '+o.name);cancel.addEventListener('click',()=>cancelOrder(o.id));group.append(cancel);}const button=document.createElement('button');button.type='button';button.className='danger';button.textContent='Xóa';button.prepend(createIcon('trash'));button.setAttribute('aria-label','Xóa đơn của '+o.name);button.addEventListener('click',()=>delOrder(o.id));group.append(button);actions.append(group);fragment.append(row);}
+ if(!list.length){const row=document.createElement('tr'),td=cell(row,'');td.colSpan=8;td.className='empty';const title=document.createElement('strong');title.textContent=dateFilter().error?'Kiểm tra bộ lọc thời gian':orders.length?'Không tìm thấy đơn phù hợp':'Chưa có đơn hàng';const detail=document.createElement('p');detail.textContent=dateFilter().error|| (orders.length?'Thử đổi từ khóa hoặc xóa bộ lọc.':'Nhấn “+ Thêm đơn” để tạo đơn đầu tiên.');td.append(title,detail);row.append(td);fragment.append(row);}
+ $('rows').replaceChildren(fragment);
+}
+
+async function markDelivered(id){
+ if(!authorized||busy)return;const order=orders.find(o=>o.id===id);if(!order||order.del!=='Chưa giao')return;
+ const epoch=authEpoch;setBusy(true);
+ try{const saved=await cloud.update({...order,del:'Đã giao'},order.version);if(epoch!==authEpoch)return;refreshSeq++;orders=orders.map(o=>o.id===id?saved:o);render();notify('Đã đánh dấu giao hàng thành công.');}
+ catch(error){if(epoch===authEpoch)notify('Chưa cập nhật được trạng thái giao hàng. '+errorText(error));}
+ finally{setBusy(false);}
+}
+
+function cancelError(error){if(error?.code==='23514')return 'Cơ sở dữ liệu chưa hỗ trợ trạng thái Đã hủy. Chủ cửa hàng cần chạy tệp supabase-cancel-orders.sql trong Supabase trước khi sử dụng.';return errorText(error);}
+async function cancelOrder(id){
+ if(!authorized||busy)return;const order=orders.find(o=>o.id===id);if(!order||order.del==='Đã hủy')return;
+ if(!confirm(`Hủy đơn của ${order.name}? Đơn vẫn được giữ lại để đối chiếu và không tính vào giá trị đơn còn hiệu lực. Thao tác này không tự hoàn tiền.`))return;
+ const epoch=authEpoch;setBusy(true);
+ try{const saved=await cloud.update({...order,del:'Đã hủy'},order.version);if(epoch!==authEpoch)return;refreshSeq++;orders=orders.map(o=>o.id===id?saved:o);render();notify('Đã hủy đơn. Thông tin đơn được giữ lại, chưa thực hiện hoàn tiền.');}
+ catch(error){if(epoch===authEpoch)notify('Chưa hủy được. '+cancelError(error));}
+ finally{setBusy(false);}
+}
+async function delOrder(id){if(!authorized||busy)return;const order=orders.find(o=>o.id===id);if(!order||!confirm(`Xóa đơn của ${order.name}? Thao tác này không thể hoàn tác.`))return;const epoch=authEpoch;setBusy(true);try{await cloud.remove(order);if(epoch!==authEpoch)return;refreshSeq++;orders=orders.filter(o=>o.id!==id);render();notify('Đã xóa đơn hàng.');}catch(error){if(epoch===authEpoch)notify(errorText(error));}finally{setBusy(false);}}
+function csvCell(value){let text=String(value??'');if(typeof value==='string'&&/^(?:[\t\r\n]|[\s\uFEFF]*[=+\-@])/.test(text))text="'"+text;return '"'+text.replaceAll('"','""')+'"';}
+function exportCSV(){const rows=[['Tên khách','Hàng mua','Phương thức thanh toán','Số tiền (nghìn đồng)','Giao hàng','Ghi chú','Hoa hồng đã nhận (đồng)','Ngày tạo (giờ Việt Nam)'],...orders.map(o=>[o.name,o.item,o.pay,o.price,o.del,o.note||'',o.commission,displayDate(orderDateKey(o))])];const csv=rows.map(r=>r.map(csvCell).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download='don-hang-'+new Date().toISOString().slice(0,10)+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notify(`Đã xuất ${orders.length} đơn hàng.`);}
+function filterChanged(){currentPage=1;render();}
+function initOrderList(){
+initDateFilters();
+if(page==='orders'){unreceivedCommissionOnly=params.get('commission')==='unreceived';$('q').value=params.get('q')||'';if(['newest','oldest','amount-asc','amount-desc'].includes(params.get('sort')))$('fSort').value=params.get('sort');if(DEL.includes(params.get('del')))$('fDel').value=params.get('del');const requestedPage=Number(params.get('page'));currentPage=Number.isSafeInteger(requestedPage)&&requestedPage>0?requestedPage:1;}
+for(const id of ['fDateMode','fMonth','fYear','fFrom','fTo'])bind(id,'change',filterChanged);
+for(const chip of document.querySelectorAll('[data-delivery-filter]'))chip.addEventListener('click',()=>{$('fDel').value=chip.dataset.deliveryFilter;if(chip.dataset.deliveryFilter==='all')unreceivedCommissionOnly=false;filterChanged();});
+bind('unreceivedCommissionFilter','click',()=>{unreceivedCommissionOnly=!unreceivedCommissionOnly;filterChanged();});
+bind('q','input',filterChanged);for(const id of ['fSort','fDel'])bind(id,'change',filterChanged);
+bind('clearFilters','click',()=>{unreceivedCommissionOnly=false;$('q').value='';$('fSort').value='newest';$('fDel').value='all';$('fDateMode').value='all';$('fMonth').value='';$('fFrom').value='';$('fTo').value='';filterChanged();});
+
+
+bind('exportButton','click',exportCSV);
+}
+
+
+
+commissionDateMode=()=>false;
+loadStatsRange=()=>({from:'',to:''});
+updateListUrl=()=>{};
+let listReady=false,dirty=true;
+const positions={index:0,orders:0};
+function render(){
+ if(page==='index'){renderStats(orders,0);return;}
+ const rows=filteredOrders(),total=rows.filter(o=>o.del!=='Đã hủy').reduce((n,o)=>n+o.price,0);
+ const active=Number(document.getElementById('fDel').value!=='all')+Number(unreceivedCommissionOnly);
+ document.getElementById('moreFilterSummary').textContent=active?'· '+active+' đang lọc':'';
+ renderStats(rows,total);renderOrderList(rows,total);dirty=true;
+}
+function activate(next,query=null,push=true){
+ if(next!==page)positions[page]=window.scrollY;
+ page=next;document.body.dataset.page=page;
+ document.getElementById('previewDashboard').hidden=page!=='index';
+ document.getElementById('previewOrders').hidden=page!=='orders';
+ document.querySelectorAll('.app-nav a').forEach(a=>{const path=new URL(a.href).pathname.split('/').pop();if(path===(page==='index'?'index.html':'orders.html'))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
+ if(page==='orders'){
+  if(!listReady){initOrderList();listReady=true;render();}
+  if(query&&query.size){document.getElementById('fDel').value=query.get('del')||'all';unreceivedCommissionOnly=query.get('commission')==='unreceived';currentPage=1;render();}
+ }else if(dirty){render();dirty=false;}
+ if(push&&location.hash!=='#'+page)history.pushState(null,'','#'+page);
+ requestAnimationFrame(()=>window.scrollTo(0,positions[page]));
+}
+document.addEventListener('click',e=>{
+ const a=e.target.closest('a[href]');if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+ const url=new URL(a.href,location.href),path=url.pathname.split('/').pop();
+ if(url.origin!==location.origin)return;
+ if(['index.html','orders.html'].includes(path)){e.preventDefault();activate(path==='orders.html'?'orders':'index',url.searchParams);}
+ else if(['order.html','account.html'].includes(path)){e.preventDefault();notify('Bản thử: chức năng này chưa kết nối dữ liệu thật.');}
+});
+document.getElementById('refreshButton').addEventListener('click',()=>{render();notify('Đã cập nhật dữ liệu minh họa.');});
+document.getElementById('syncStatus').textContent='Dữ liệu minh họa · không kết nối máy chủ';
+window.addEventListener('popstate',()=>activate(location.hash==='#orders'?'orders':'index',null,false));
+activate(location.hash==='#orders'?'orders':'index',null,false);
+</script></body></html>
