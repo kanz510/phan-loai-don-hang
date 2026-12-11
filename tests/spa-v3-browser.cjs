@@ -16,21 +16,24 @@ const mock='window.createOrdersCloud=()=>{let rows='+JSON.stringify(fixture)+';l
  await ctx.route('**/*',async route=>{
    const u=new URL(route.request().url());
    if(u.origin!=='https://spa-test.invalid')return route.fulfill({status:200,contentType:'application/json',body:'{}'});
-   const file=decodeURIComponent(u.pathname).replace(/^\//,'');
+   const file=decodeURIComponent(u.pathname).replace(/^\//,'')||'index.html';
    if(file==='shared-cloud.js')return route.fulfill({contentType:'application/javascript',body:mock});
    if(file==='vendor/supabase.js')return route.fulfill({contentType:'application/javascript',body:''});
    const resolved=path.resolve(root,file);
    if(!resolved.startsWith(root+path.sep)||!fs.existsSync(resolved)||!fs.statSync(resolved).isFile())return route.fulfill({status:404,body:'not found'});
    const types={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.webmanifest':'application/manifest+json'};
-   return route.fulfill({contentType:types[path.extname(file)]||'application/octet-stream',body:fs.readFileSync(resolved)});
+   const body=file.endsWith('.html')?fs.readFileSync(resolved,'utf8').replace(/^---\s*\n[\s\S]*?\n---\s*\n/,'').replace(/\{\{\s*site\.github\.build_revision\s*\|\s*slice:\s*0,\s*8\s*\}\}/g,'test-v3'):fs.readFileSync(resolved);
+   return route.fulfill({contentType:types[path.extname(file)]||'application/octet-stream',body});
  });
  const page=await ctx.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
- await page.goto('https://spa-test.invalid/spa-v3.html#index');
+ const entry=process.env.SPA_ENTRY??'spa-v3.html#index';
+ await page.goto('https://spa-test.invalid/'+entry);
  await page.locator('#stats .card').first().waitFor({state:'visible'});
  const digits=s=>s.replace(/\D/g,'');
  const total=async()=>digits(await page.locator('#stats .card').nth(1).locator('b').innerText());
  assert.equal(await total(),'890000');
+ if(process.env.SPA_ENTRY!==undefined){assert.equal(await page.locator('link[rel=manifest]').getAttribute('href'),'manifest.webmanifest');assert.equal(await page.locator('meta[name=app-version]').getAttribute('content'),'test-v3');assert.equal(await page.locator('.spa-beta-note').count(),0);}
  assert.equal(digits(await page.locator('#stats .card').nth(5).locator('b').innerText()),'25000');
  await page.evaluate(()=>window.__noReload='preserved');
  const tab=label=>page.locator('.app-nav a').filter({hasText:label});

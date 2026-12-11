@@ -17,14 +17,14 @@ for(const page of ['index.html','orders.html','order.html','account.html']){
  assert(new URL(manifest.start_url,base).href.startsWith(scope.href));
 }
 const token='{{ site.github.build_revision | slice: 0, 8 }}';
-const overview=read('index.html'),accountPage=read('account.html');
+const overview=read('legacy-index.html'),accountPage=read('account.html');
 assert(!overview.includes('id="logoutButton"'));
 assert(!overview.includes('id="refreshButton"'));
 assert(!overview.includes('id="syncStatus"'));
 for(const id of ['logoutButton','refreshButton','syncStatus'])assert(accountPage.indexOf('id="'+id+'"')>accountPage.indexOf('id="accountDetails"'));
 assert(overview.includes('id="orderSheet"'));
 
-for(const p of ['index.html','orders.html','order.html','account.html']){
+for(const p of ['legacy-index.html','orders.html','order.html','account.html']){
  const html=read(p);
  assert(html.startsWith('---\nlayout: null\n---\n'));
  assert(html.includes('name="app-version" content="'+token+'"'));
@@ -42,7 +42,7 @@ class Element{
 }
 const fixture=Array.from({length:39},(_,i)=>({id:String(i+1),version:1,name:i===0?'Ngọc Quỳnh':'Khách '+i,item:'Son Dior',price:i===0?590:340,commission:i,del:i<6?'Chưa giao':'Đã giao',pay:'Chưa rõ',note:'',createdAt:'2026-10-'+String(i%2+29)+'T08:00:00Z'}));
 async function boot(page,search=''){
- const html=read(page+'.html'),nodes={};for(const [,id] of html.matchAll(/id="([^"]+)"/g))nodes[id]=new Element();
+ const html=read(page==='index'?'legacy-index.html':page+'.html'),nodes={};for(const [,id] of html.matchAll(/id="([^"]+)"/g))nodes[id]=new Element();
  for(const [id,value] of Object.entries({fDateMode:'all',fDel:'all',fSort:'newest',fPayIn:'Chưa rõ',fDelIn:'Chưa rõ',fCommission:'0'}))if(nodes[id])nodes[id].value=value;
  const body=new Element();body.dataset.page=page;let exported;
  const cloud={client:{auth:{onAuthStateChange(){},getSession:async()=>({data:{session:{user:{id:'u',email:'test@example.test'}}}})},channel(){return{on(){return this},subscribe(){return this}}}},member:async()=>({role:'admin'}),list:async()=>fixture.map(order=>({...order}))};
