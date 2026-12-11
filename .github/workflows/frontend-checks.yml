@@ -14,6 +14,7 @@ jobs:
         with:
           node-version: '22'
       - run: node tests/frontend.mjs
+      - run: node tests/spa-v3.mjs
       - run: node tests/order-sheet.mjs
       - run: node tests/account-tools.mjs
       - name: Install isolated test dependencies
