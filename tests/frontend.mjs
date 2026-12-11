@@ -45,7 +45,7 @@ async function boot(page,search=''){
  const html=read(page+'.html'),nodes={};for(const [,id] of html.matchAll(/id="([^"]+)"/g))nodes[id]=new Element();
  for(const [id,value] of Object.entries({fDateMode:'all',fDel:'all',fSort:'newest',fPayIn:'Chưa rõ',fDelIn:'Chưa rõ',fCommission:'0'}))if(nodes[id])nodes[id].value=value;
  const body=new Element();body.dataset.page=page;let exported;
- const cloud={client:{auth:{onAuthStateChange(){},getSession:async()=>({data:{session:{user:{id:'u',email:'test@example.test'}}}})},channel(){return{on(){return this},subscribe(){return this}}}},member:async()=>({role:'admin'}),list:async()=>fixture};
+ const cloud={client:{auth:{onAuthStateChange(){},getSession:async()=>({data:{session:{user:{id:'u',email:'test@example.test'}}}})},channel(){return{on(){return this},subscribe(){return this}}}},member:async()=>({role:'admin'}),list:async()=>fixture.map(order=>({...order}))};
  const document={body,getElementById:id=>nodes[id]||null,createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t),createDocumentFragment:()=>new Element(),querySelectorAll:()=>[],querySelector:()=>new Element(),addEventListener(){}};
  const NativeURL=URL;class TestURL extends NativeURL{static createObjectURL(b){exported=b;return 'blob:test';}static revokeObjectURL(){}}
  const ctx={window:{createOrdersCloud:()=>cloud,addEventListener(){}},document,location:{href:'https://example.test/shop/'+page+'.html'+search,search,pathname:'/shop/'+page+'.html',assign(){},replace(){}},history:{replaceState(_state,_title,url){ctx.lastListUrl=url;}},URL:TestURL,URLSearchParams,Intl,Date,Blob,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},console,crypto:{randomUUID:()=> 'test'},confirm:()=>false};

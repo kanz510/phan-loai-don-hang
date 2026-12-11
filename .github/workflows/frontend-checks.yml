@@ -14,6 +14,13 @@ jobs:
         with:
           node-version: '22'
       - run: node tests/frontend.mjs
+      - run: node tests/spa-v3.mjs
+      - name: Browser test at iPhone 16 Pro Max viewport
+        env:
+          NODE_PATH: ${{ runner.temp }}/spa-browser-checks/node_modules
+        run: |
+          npm install --prefix "$RUNNER_TEMP/spa-browser-checks" --no-audit --no-fund --ignore-scripts playwright-core@1.51.1
+          node tests/spa-v3-browser.cjs
       - run: node tests/order-sheet.mjs
       - run: node tests/account-tools.mjs
       - name: Install isolated test dependencies
