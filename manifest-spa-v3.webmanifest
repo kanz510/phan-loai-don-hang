@@ -1,0 +1,19 @@
+{
+  "id": "./spa-v3.html",
+  "name": "Kem & May – SPA V3",
+  "short_name": "Kem & May V3",
+  "lang": "vi",
+  "start_url": "./spa-v3.html#index",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff5f0",
+  "theme_color": "#18584d",
+  "icons": [
+    {
+      "src": "apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
