@@ -50,11 +50,34 @@ window.createOrdersCloud = function (url, publicKey) {
     async member() { const data=check(await client.from('order_members').select('user_id,role').maybeSingle()); if(!data)throw new Error('Tài khoản chưa được cấp quyền quản lý đơn. Vui lòng liên hệ chủ cửa hàng.'); return data; },
     async list() {
       // Probe each refresh so applying the migration activates the field without signing out.
-      const rows=[];let useCommission=true;
-      for(let start=0;;start+=500){
-        let result=await client.from('orders').select(baseColumns+(useCommission?',commission_amount':'')).order('created_at',{ascending:false}).order('id',{ascending:false}).range(start,start+499);
-        if(start===0&&result.error&&schemaError(result.error)){useCommission=false;result=await client.from('orders').select(baseColumns).order('created_at',{ascending:false}).order('id',{ascending:false}).range(start,start+499);}
-        const batch=check(result);rows.push(...batch);if(batch.length<500)break;
+      // Count once, then download the remaining pages with bounded concurrency.
+      // Preserve the full dataset: filtering, totals and CSV need every order.
+      const pageSize=500;let useCommission=true;
+      const fetchPage=(start,withCommission,withCount=false)=>
+        client.from('orders')
+          .select(baseColumns+(withCommission?',commission_amount':''),withCount?{count:'exact'}:{})
+          .order('created_at',{ascending:false}).order('id',{ascending:false})
+          .range(start,start+pageSize-1);
+      let first=await fetchPage(0,true,true);
+      if(first.error&&schemaError(first.error)){useCommission=false;first=await fetchPage(0,false,true);}
+      const firstBatch=check(first);
+      const rows=[...firstBatch];
+      const count=first.count;
+      if(Number.isSafeInteger(count)&&count>=0){
+        const starts=[];
+        for(let start=pageSize;start<count;start+=pageSize)starts.push(start);
+        // At most four outstanding network requests, avoiding a request storm.
+        for(let index=0;index<starts.length;index+=4){
+          const batches=await Promise.all(starts.slice(index,index+4).map(async start=>
+            check(await fetchPage(start,useCommission))));
+          for(const batch of batches)rows.push(...batch);
+        }
+      }else{
+        // Fallback if a proxy/server omits the count header.
+        for(let start=pageSize;rows.length===start;start+=pageSize){
+          const batch=check(await fetchPage(start,useCommission));rows.push(...batch);
+          if(batch.length<pageSize)break;
+        }
       }
       commissionAvailable=useCommission;
       return rows.map(toApp);
