@@ -273,15 +273,16 @@ function scheduleRealtime(){
 function render(){
  window.mayChatSync?.();window.quickOrderState?.syncSession();
  if(!authorized)return;
- if(!dataLoaded){if(page==='index')restoreSummary();return;}
+ if(!dataLoaded){if(page==='index'&&!restoreSummary())summaryNotice('Đang tải số liệu…');return;}
  if(orders!==authoritativeOrders){authoritativeOrders=orders;orderRevision++;commissionAuditReady=false;commissionAuditRows=[];commissionAuditError='';auditRevision++;}
  if(page==='order'){if(params.has('id')&&window.quickOrderState?.hasPendingSave?.()){notify('Hãy đối chiếu lượt nhập đơn nhanh trước khi sửa đơn.');navigate('order',new URLSearchParams(),{replace:true,force:true});return;}applyQuickMode(params);initEditor();return;}if(page==='account')return;
- if(page==='index'){const key=JSON.stringify([orderRevision,auditRevision,summarySettings()]);if(key!==renderedDashboardKey){renderStats(orders,0);const detail=$('stats').querySelector('[data-stat="commission"] small');if(detail&&commissionDateMode()&&!commissionAuditReady)detail.textContent=commissionAuditError?'Không tải được lịch sử hoa hồng. Hãy cập nhật lại.':'Đang tải lịch sử hoa hồng…';renderedDashboardKey=key;saveSummary();}summaryNotice('');return;}
+ if(page==='index'){const key=JSON.stringify([orderRevision,auditRevision,summarySettings(),orderDateKey({createdAt:new Date().toISOString()})]);if(key!==renderedDashboardKey){renderStats(orders,0);const detail=$('stats').querySelector('[data-stat="commission"] small');if(detail&&commissionDateMode()&&!commissionAuditReady)detail.textContent=commissionAuditError?'Không tải được lịch sử hoa hồng. Hãy cập nhật lại.':'Đang tải lịch sử hoa hồng…';renderedDashboardKey=key;saveSummary();}summaryNotice('');return;}
  const active=Number($('fDel').value!=='all')+Number(unreceivedCommissionOnly);$('moreFilterSummary').textContent=active?'· '+active+' đang lọc':'';
  const key=JSON.stringify([orderRevision,$('q').value,$('fDel').value,$('fSort').value,dateFilter(),unreceivedCommissionOnly,currentPage,loadStatsRange()]);
  if(key===renderedListKey)return;
  const list=filteredOrders(),total=list.filter(o=>o.del!=='Đã hủy').reduce((sum,o)=>sum+o.price,0);
- renderStats(list,total);renderOrderList(list,total);renderedListKey=key;
+ const range=loadStatsRange(),scoped=orders.filter(o=>inStatsRange(o,range));$('statsSummary').textContent=scoped.length+' đơn'+((range.from||range.to)?' ('+statsRangeLabel(range)+')':'')+' · Giá trị chưa hủy: '+fmt(scoped.filter(o=>o.del!=='Đã hủy').reduce((sum,o)=>sum+o.price,0))+' · '+scoped.filter(o=>o.del==='Chưa giao').length+' chưa giao · '+scoped.filter(o=>o.del==='Đã hủy').length+' đã hủy';
+ renderOrderList(list,total);renderedListKey=key;
 }
 function navigate(p,q=new URLSearchParams(),{replace=false,fromHistory=false,force=false}={}){
  if(!Object.hasOwn(routeNames,p))return;
