@@ -45,7 +45,8 @@ function renderMarkup(source, page) {
 await fs.mkdir(output, { recursive: true });
 // Refuse to erase an arbitrary existing directory. Build only owns its explicit output files.
 for (const page of ['index.html', 'order.html', 'orders.html', 'account.html']) {
-  const markup = renderMarkup(await fs.readFile(path.join(root, page), 'utf8'), page);
+  const source = page === 'index.html' ? 'legacy-index.html' : page;
+  const markup = renderMarkup(await fs.readFile(path.join(root, source), 'utf8'), page);
   await fs.writeFile(path.join(output, page), markup);
 }
 
