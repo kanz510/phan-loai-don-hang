@@ -1,0 +1,326 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#18584d"><title>Kem &amp; May · SPA beta</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="quick-order-import.css"><link rel="stylesheet" href="theme-options.css"><link rel="stylesheet" id="liquidThemeStylesheet" href="liquid-theme.css" media="not all"><script src="theme-switcher.js"></script><link rel="icon" href="kem-may-logo.svg"><style>[hidden]{display:none!important}.spa-beta-note{font-size:12px;margin:0 0 8px;color:inherit;opacity:.8}</style></head><body data-page="index"><header><div class="header-inner"><a class="brand" href="index.html"><div class="logo" aria-hidden="true" style="background:none;box-shadow:none"><img src="kem-may-logo.svg" alt="" width="48" height="48" style="width:100%;height:100%;object-fit:contain;border-radius:14px"></div><div><h1>Quản lý đơn hàng của May <img class="may-heart" src="assets/may-heart.webp" alt="" aria-hidden="true" width="28" height="28"></h1><p>Gọn đơn hàng. Rõ thanh toán. Dễ theo dõi.</p></div></a></div><nav class="app-nav" aria-label="Điều hướng chính"><a href="index.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="icons.svg#grid"></use></svg>Tổng quan</a><a href="orders.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#bag"></use></svg>Đơn hàng</a><a href="order.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#plus"></use></svg>Thêm đơn</a><a href="account.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#user"></use></svg>Tài khoản</a></nav></header><main id="main"><p class="spa-beta-note">SPA beta · Dữ liệu thật · <a href="index.html" target="_blank" rel="noopener">Mở bản ổn định</a></p><div id="spa-index" hidden><div id="index-storageWarning" class="banner" role="alert" hidden></div><section class="dashboard" aria-labelledby="index-pageTitle"><div class="page-heading may-welcome" id="mayWelcome"><div class="may-welcome-copy"><span class="may-welcome-brand">KEM &amp; MAY</span><h2 id="index-pageTitle">Hôm nay của May <span><img class="may-heart" src="assets/may-heart.webp" alt="" aria-hidden="true" width="28" height="28"></span></h2><p class="may-welcome-date"><span id="mayWeekday"></span><br><span id="mayCalendar"></span></p></div><figure class="may-welcome-photo"><img src="assets/may-kem-welcome.webp" alt="May ôm Kem, chú poodle nâu" width="552" height="614" decoding="async"><figcaption>Kem &amp; May ♡</figcaption></figure></div><div class="cards" id="stats"></div><h3 class="section-label">Thao tác nhanh</h3><div class="quick-actions"><a class="quick-action" href="orders.html"><span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#bag"></use></svg></span><svg class="icon quick-arrow" aria-hidden="true"><use href="icons.svg#arrow"></use></svg><b>Danh sách đơn hàng</b><span>Tìm, lọc và cập nhật đơn.</span></a><a class="quick-action" href="order.html"><span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#plus"></use></svg></span><svg class="icon quick-arrow" aria-hidden="true"><use href="icons.svg#arrow"></use></svg><b>Thêm đơn mới</b><span>Nhập khách, hàng và thanh toán.</span></a><a class="quick-action" href="orders.html?del=Ch%C6%B0a%20giao"><span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#clock"></use></svg></span><svg class="icon quick-arrow" aria-hidden="true"><use href="icons.svg#arrow"></use></svg><b>Đơn chưa giao</b><span>Xem các đơn đang chờ giao.</span></a><a class="quick-action quick-cancel" href="orders.html?del=%C4%90%C3%A3%20h%E1%BB%A7y"><span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#cancel"></use></svg></span><svg class="icon quick-arrow" aria-hidden="true"><use href="icons.svg#arrow"></use></svg><b>Đơn đã hủy</b><span>Tra cứu và đối chiếu đơn hủy.</span></a></div><a class="commission-reminder" id="commissionReminder" href="orders.html?commission=unreceived" hidden><span id="commissionReminderText">May ơi, còn <strong id="commissionReminderCount"></strong> chưa nhận hoa hồng nhé!!!</span><img class="commission-reminder-heart" src="assets/may-heart.webp" alt="trái tim" width="22" height="22"></a></section></div><div id="spa-orders" hidden><div class="shared-top"><p class="shared-status" id="orders-syncStatus" role="status" aria-live="polite"></p><button type="button" class="secondary" id="orders-refreshButton"><svg class="icon" aria-hidden="true"><use href="icons.svg#refresh"></use></svg>Cập nhật</button></div><div id="orders-storageWarning" class="banner" role="alert" hidden></div><div class="page-heading"><div><div class="eyebrow">Quản lý đơn hàng</div><h2 id="orders-pageTitle">Danh sách đơn hàng</h2></div><div class="overview-actions"><button type="button" class="secondary" id="exportButton"><svg class="icon" aria-hidden="true"><use href="icons.svg#download"></use></svg>Xuất tất cả CSV</button><a class="button" id="addOrder" href="order.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#plus"></use></svg>Thêm đơn</a></div></div><p class="list-summary" id="statsSummary"></p><details class="panel date-filter-panel" id="timeFilters"><summary><span><svg class="icon" aria-hidden="true"><use href="icons.svg#calendar"></use></svg> Lọc theo thời gian</span><span id="dateFilterSummary">Tất cả thời gian</span></summary><div class="date-filter-content"><p class="hint">Theo ngày tạo đơn · Giờ Việt Nam (UTC+7)</p><div class="date-filter-grid"><div class="field"><label for="fDateMode">Chế độ lọc</label><select id="fDateMode"><option value="all">Tất cả thời gian</option><option value="month">Theo tháng / năm</option><option value="range">Theo khoảng ngày</option></select></div><div id="monthFields" class="date-fields" hidden><div class="field"><label for="fMonth">Tháng</label><select id="fMonth"><option value="">Cả năm</option><option value="01">Tháng 1</option><option value="02">Tháng 2</option><option value="03">Tháng 3</option><option value="04">Tháng 4</option><option value="05">Tháng 5</option><option value="06">Tháng 6</option><option value="07">Tháng 7</option><option value="08">Tháng 8</option><option value="09">Tháng 9</option><option value="10">Tháng 10</option><option value="11">Tháng 11</option><option value="12">Tháng 12</option></select></div><div class="field"><label for="fYear">Năm</label><input id="fYear" type="number" min="1970" max="9999" step="1" placeholder="2026" inputmode="numeric"></div></div><div id="rangeFields" class="date-fields" hidden><div class="field"><label for="fFrom">Từ ngày</label><input id="fFrom" type="date" min="1970-01-01" max="9999-12-31"></div><div class="field"><label for="fTo">Đến ngày</label><input id="fTo" type="date" min="1970-01-01" max="9999-12-31"></div></div></div><p class="date-error" id="dateFilterError" role="alert" hidden></p></div></details><section class="panel order-list" aria-labelledby="listTitle"><div class="list-tools"><div class="panel-head"><h3 id="listTitle" tabindex="-1">Danh sách đơn hàng <span class="count" id="resultCount" aria-live="polite"></span></h3><div class="toolbar-actions"><nav class="pagination" id="pagerTop" aria-label="Phân trang đầu danh sách"></nav></div></div>
+<div class="compact-search"><div class="field search"><label for="q">Tìm kiếm</label><input id="q" type="search" placeholder="Tên khách hoặc hàng mua…"></div><details class="more-filters" id="moreFilters"><summary>Bộ lọc <span id="moreFilterSummary"></span></summary><div class="controls"><div class="field"><label for="fSort">Sắp xếp</label><select id="fSort"><option value="newest">Mới nhất</option><option value="oldest">Cũ nhất</option><option value="amount-asc">Số tiền thấp đến cao</option><option value="amount-desc">Số tiền cao đến thấp</option></select></div><div class="field"><label for="fDel">Giao hàng</label><select id="fDel"><option value="all">Tất cả trạng thái</option><option>Đã giao</option><option>Chưa giao</option><option>Chưa rõ</option><option>Đã hủy</option></select></div><div class="filter-reset"><button class="secondary" type="button" id="clearFilters">Xóa bộ lọc</button></div></div></details></div>
+<div class="status-filters" role="group" aria-label="Lọc nhanh đơn hàng"><button type="button" class="status-filter" data-delivery-filter="all" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#bag"></use></svg>Tất cả<span class="filter-count" aria-hidden="true">0</span></button><button type="button" class="status-filter" data-delivery-filter="Chưa giao" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#clock"></use></svg>Chưa giao<span class="filter-count" aria-hidden="true">0</span></button><button type="button" class="status-filter" data-delivery-filter="Đã giao" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#check"></use></svg>Đã giao<span class="filter-count" aria-hidden="true">0</span></button><button type="button" class="status-filter" data-delivery-filter="Đã hủy" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#cancel"></use></svg>Đã hủy<span class="filter-count" aria-hidden="true">0</span></button><button type="button" class="status-filter commission-filter" id="unreceivedCommissionFilter" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="icons.svg#wallet"></use></svg>Chưa Hoa Hồng<span class="filter-count" aria-hidden="true">0</span></button></div></div><div class="table-wrap"><table aria-label="Danh sách đơn hàng"><thead><tr><th scope="col">Khách hàng / Hàng mua</th><th scope="col">Ngày tạo</th><th scope="col">Thanh toán</th><th scope="col">Số tiền</th><th scope="col">Hoa hồng đã nhận</th><th scope="col">Trạng thái</th><th scope="col">Ghi chú</th><th scope="col">Thao tác</th></tr></thead><tbody id="rows"></tbody></table></div><div class="list-footer"><p id="listSummary"></p><nav class="pagination" id="pagerBottom" aria-label="Phân trang cuối danh sách"></nav></div></section></div><div id="spa-order" hidden><div class="shared-top"><p class="shared-status" id="order-syncStatus" role="status" aria-live="polite"></p><button type="button" class="secondary" id="order-refreshButton"><svg class="icon" aria-hidden="true"><use href="icons.svg#refresh"></use></svg>Cập nhật</button></div><div id="order-storageWarning" class="banner" role="alert" hidden></div><div class="page-heading"><div><div class="eyebrow">Quản lý đơn hàng</div><h2 id="order-pageTitle">Thêm đơn hàng</h2></div><a href="orders.html" id="backToOrders">← Danh sách đơn</a></div><section class="editor editor-page panel" id="editor" aria-labelledby="formTitle" aria-describedby="editNote"><div class="panel-head"><h3 id="formTitle">Thêm đơn mới</h3><span class="tag" id="formMode">Đơn mới</span></div><p class="banner dialog-notice" id="dialogNotice" role="status" hidden></p><form id="orderForm"><div class="field"><label for="fName">Tên khách <span class="required">*</span></label><input id="fName" placeholder="Ví dụ: Ngọc Quỳnh" required maxlength="200"></div><div class="field"><label for="fItem">Hàng mua <span class="required">*</span></label><input id="fItem" placeholder="Tên sản phẩm, phân loại…" required maxlength="1000"></div><div class="money-fields wide"><div class="field"><label for="fPrice">Số tiền · nghìn đồng <span class="required">*</span></label><input id="fPrice" type="number" min="0" max="9000000000" step="0.001" placeholder="340" required aria-describedby="priceHint"><p class="hint" id="priceHint">340 = 340.000 ₫</p></div><div class="field"><label for="fCommission">Hoa hồng đã nhận</label><input id="fCommission" type="number" min="0" max="9000000000" step="0.001" value="0" placeholder="50" aria-describedby="commissionHint"><p class="hint" id="commissionHint">Chưa nhận thì để 0</p></div></div><div class="field"><label for="fPayIn">Thanh toán</label><select id="fPayIn"><option>Chưa rõ</option><option>CK</option><option>COD</option><option>Tiền mặt</option><option>Chưa thanh toán</option></select></div><div class="field"><label for="fDelIn">Giao hàng</label><select id="fDelIn"><option>Chưa rõ</option><option>Đã giao</option><option>Chưa giao</option><option>Đã hủy</option></select></div><div class="field wide"><label for="fNote">Ghi chú</label><input id="fNote" placeholder="Quà tặng, thời gian giao…" maxlength="2000"></div><p class="hint wide" id="createdDateHint">Ngày tạo đơn được ghi tự động theo giờ Việt Nam.</p><p class="hint wide" id="editNote">Thông tin chưa xác định hãy để “Chưa rõ”.</p><div class="form-actions"><button type="submit" id="saveButton" disabled><svg class="icon" aria-hidden="true"><use href="icons.svg#save"></use></svg>Thêm đơn hàng</button><a class="button secondary" id="cancelEdit" href="orders.html">Hủy</a></div></form></section></div><div id="spa-account" hidden><section class="panel auth-panel" id="authPanel" aria-labelledby="authTitle"><h2 id="authTitle">Đăng nhập cửa hàng</h2><p>Đơn hàng được lưu chung. Chỉ tài khoản được cấp quyền mới truy cập được.</p><form id="loginForm"><div class="field"><label for="email">Tên đăng nhập</label><input id="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ví dụ: admin" required></div><div class="field"><label for="password">Mật khẩu</label><input id="password" type="password" autocomplete="current-password" required></div><button type="submit" id="loginButton"><svg class="icon" aria-hidden="true"><use href="icons.svg#user"></use></svg>Đăng nhập</button></form><p id="authStatus" class="auth-status" role="status" aria-live="polite">Đang kiểm tra phiên đăng nhập…</p></section><section class="panel account-details" id="accountDetails" hidden aria-labelledby="accountTitle"><h2 id="accountTitle">Tài khoản của bạn</h2><p id="memberEmail"></p><p id="accountGreeting" class="account-greeting"></p><div id="accountToolsMount"></div><div class="account-sync"><div><h3>Đồng bộ dữ liệu</h3><p class="shared-status" id="account-syncStatus" role="status" aria-live="polite">Đang kiểm tra đồng bộ…</p></div><button type="button" class="secondary" id="account-refreshButton"><svg class="icon" aria-hidden="true"><use href="icons.svg#refresh"></use></svg>Cập nhật</button></div><div id="account-storageWarning" class="banner" role="alert" hidden></div><button type="button" class="secondary account-logout" id="logoutButton" hidden><svg class="icon" aria-hidden="true"><use href="icons.svg#logout"></use></svg>Đăng xuất</button><a class="button" href="index.html" id="accountContinue">Đến trang tổng quan</a></section><section class="panel account-theme-settings" aria-labelledby="uiThemeSettingsTitle"><div><h2 id="uiThemeSettingsTitle">Giao diện</h2><p>Chọn phong cách hiển thị. Ứng dụng sẽ nhớ lựa chọn trên thiết bị này.</p></div><div class="ui-theme-choices" role="group" aria-label="Chọn giao diện"><button type="button" class="ui-theme-choice" data-ui-theme-choice="default" aria-pressed="true">Mặc định</button><button type="button" class="ui-theme-choice" data-ui-theme-choice="liquid" aria-pressed="false">Liquid Glass</button></div></section><section class="panel em-kem-settings" aria-labelledby="emKemSettingsTitle"><div><h2 id="emKemSettingsTitle">Em Kem</h2><p id="emKemVisibilityStatus" role="status">Em Kem đang hiển thị.</p></div><button type="button" class="em-kem-toggle" id="emKemToggle" aria-pressed="true">Ẩn Em Kem</button></section></div></main><div class="toast" id="notification" role="status" aria-live="polite"></div><script src="vendor/supabase.js"></script><script src="shared-cloud.js"></script><script>/* Shared formatting, validation and DOM helpers; no network or persistence side effects. */
+const $=id=>document.getElementById(['syncStatus','refreshButton','storageWarning','pageTitle'].includes(id)?document.body.dataset.page+'-'+id:id);
+function createIcon(name){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.classList.add('icon');svg.setAttribute('aria-hidden','true');const use=document.createElementNS('http://www.w3.org/2000/svg','use');use.setAttribute('href','icons.svg#'+name);svg.append(use);return svg;}
+
+const setText=(id,text)=>{if($(id)){$(id).textContent=text;if(id==='saveButton')$(id).prepend(createIcon('save'));}};
+const bind=(id,event,handler)=>$(id)?.addEventListener(event,handler);
+function safeRoute(candidate,allowed,fallback){try{const url=new URL(candidate,location.href);if(url.origin!==location.origin)return fallback;for(const filename of allowed){if(url.pathname===new URL(filename,location.href).pathname)return filename+url.search;}return fallback;}catch{return fallback;}}
+
+const PAY=['Chưa rõ','CK','COD','Tiền mặt','Chưa thanh toán'], DEL=['Chưa rõ','Đã giao','Chưa giao','Đã hủy'];
+
+const ORDER_TIME_ZONE='Asia/Ho_Chi_Minh';
+const orderDateFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:ORDER_TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit'});
+function orderDateKey(order){if(!order.createdAt)return '';const date=new Date(order.createdAt);if(!Number.isFinite(date.getTime()))return '';const parts=Object.fromEntries(orderDateFormatter.formatToParts(date).map(p=>[p.type,p.value]));return `${parts.year}-${parts.month}-${parts.day}`;}
+function validDateKey(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const [y,m,d]=value.split('-').map(Number);if(y<1970||y>9999)return false;const date=new Date(Date.UTC(y,m-1,d));return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d;}
+function displayDate(key){return validDateKey(key)?key.split('-').reverse().join('/'):'Chưa rõ';}
+
+function validOrder(o){return o&&Number.isSafeInteger(o.version)&&o.version>0&&((typeof o.id==='number'&&Number.isSafeInteger(o.id))||(typeof o.id==='string'&&o.id.length>0))&&typeof o.name==='string'&&!!o.name.trim()&&typeof o.item==='string'&&!!o.item.trim()&&typeof o.price==='number'&&Number.isFinite(o.price)&&o.price>=0&&o.price<=9000000000&&Number.isSafeInteger(o.commission)&&o.commission>=0&&o.commission<=9000000000000&&PAY.includes(o.pay)&&DEL.includes(o.del)&&(o.note===undefined||typeof o.note==='string');}
+function parseOrders(raw){const data=JSON.parse(raw);if(!Array.isArray(data)||!data.every(validOrder)||new Set(data.map(o=>o.id)).size!==data.length)throw new Error('Dữ liệu không hợp lệ');return data;}
+
+const fmt=n=>new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND',maximumFractionDigits:0}).format(Math.round(n*1000));
+const fmtCommission=n=>new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND',maximumFractionDigits:0}).format(n);
+// The form uses thousands of dong; persistence, totals and CSV use whole VND.
+function commissionInputToVnd(value){const text=String(value).trim();if(!text)return 0;if(!/^(?:\d+(?:\.\d{0,3})?|\.\d{1,3})$/.test(text))return NaN;const [whole,fraction='']=text.split('.');const amount=BigInt(whole||'0')*1000n+BigInt(fraction.padEnd(3,'0')||'0');return amount<=9000000000000n?Number(amount):NaN;}
+function commissionVndToInput(amount){const value=BigInt(amount);const whole=value/1000n;const fraction=String(value%1000n).padStart(3,'0').replace(/0+$/,'');return String(whole)+(fraction?'.'+fraction:'');}
+const sumCommissions=list=>list.reduce((sum,o)=>sum+BigInt(o.commission),0n);
+const normalize=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().trim();
+</script><script src="app-stats.js"></script><script src="app-orders.js"></script><script>function initEditor(){
+ if(!authorized||!dataLoaded||editorReady)return;editorReady=true;
+ const requested=params.get('id');
+ if(requested!==null){const order=orders.find(o=>String(o.id)===requested);if(!order){setText('pageTitle','Không tìm thấy đơn');setText('dialogNotice','Đơn không tồn tại hoặc đã bị xóa. Hãy quay lại danh sách.');$('dialogNotice').hidden=false;return;}
+ editId=order.id;editVersion=order.version;
+ for(const [field,key] of [['fName','name'],['fItem','item'],['fPrice','price'],['fCommission','commission'],['fPayIn','pay'],['fDelIn','del'],['fNote','note']])$(field).value=field==='fCommission'?commissionVndToInput(order.commission):order[key]??'';
+ setText('createdDateHint','Ngày tạo đơn: '+displayDate(orderDateKey(order))+' · Giờ Việt Nam');setText('pageTitle','Chỉnh sửa đơn hàng');setText('formTitle','Đơn của '+order.name);setText('formMode','Đang sửa');setText('saveButton','Lưu thay đổi');setText('editNote','Lưu thay đổi để cập nhật đơn hàng dùng chung.');
+ }
+ $('saveButton').disabled=false;
+}
+async function saveOrder(e){e.preventDefault();if(busy||window.quickOrderState?.isBusy()||!authorized||!editorReady||!dataLoaded||$('saveButton').disabled)return;const o={name:$('fName').value.trim(),item:$('fItem').value.trim(),price:Number($('fPrice').value),commission:commissionInputToVnd($('fCommission').value),pay:$('fPayIn').value,del:$('fDelIn').value,note:$('fNote').value.trim()};
+ for(const id of ['fName','fItem']){const input=$(id);input.setCustomValidity(input.value.trim()?'':'Vui lòng nhập nội dung, không chỉ khoảng trắng.');if(!input.reportValidity())return;}
+ const id=editId??crypto.randomUUID();if(!validOrder({id,version:editVersion??1,...o})||$('fPrice').value.trim()===''){notify('Vui lòng kiểm tra thông tin và số tiền hợp lệ.');return;}
+ const isEditing=editId!==null;if(isEditing&&!orders.some(x=>x.id===editId)){notify('Đơn này không còn tồn tại. Vui lòng quay lại danh sách.');return;}
+ const epoch=authEpoch;const version=editVersion;setBusy(true);let saved;
+ try{saved=isEditing?await cloud.update({id,...o},version):await cloud.insert(o);if(epoch!==authEpoch)return;
+ refreshSeq++;editorDirty=false;spaAfterSave(saved);
+
+ }catch(error){if(epoch===authEpoch)notify('Chưa lưu được. '+(o.del==='Đã hủy'?cancelError(error):errorText(error)));}
+ finally{if(epoch===authEpoch)setBusy(false);}
+}
+
+
+
+// Go y ten hang da nhap trong cac don cu, su dung du lieu da duoc cap quyen va nap san.
+function findItemSuggestions(query, sourceOrders, maxResults = 5) {
+ const term = normalize(String(query || '')).replace(/\s+/g, ' ');
+ if (term.length < 2) return [];
+ const unique = new Map();
+ for (const order of sourceOrders) {
+  if (!order || typeof order.item !== 'string') continue;
+  const value = order.item.trim().replace(/\s+/g, ' ');
+  if (!value) continue;
+  const key = normalize(value).replace(/\s+/g, ' ');
+  if (!key.includes(term) || key === term) continue;
+  const parsed = Date.parse(order.createdAt || '');
+  const last = Number.isFinite(parsed) ? parsed : 0;
+  const existing = unique.get(key);
+  if (existing) {
+   existing.count++;
+   if (last > existing.last) {
+    existing.value = value;
+    existing.last = last;
+   }
+  } else {
+   const rank = key.startsWith(term) ? 0 :
+    key.split(' ').some(word => word.startsWith(term)) ? 1 : 2;
+   unique.set(key, { value, key, count: 1, last, rank });
+  }
+ }
+ return Array.from(unique.values())
+  .sort((a, b) => a.rank - b.rank || b.count - a.count ||
+   b.last - a.last || a.value.localeCompare(b.value, 'vi'))
+  .slice(0, maxResults);
+}
+
+function initItemAutocomplete() {
+ const input = $('fItem');
+ if (!input || input.dataset.itemSuggestReady === 'true') return;
+ const field = typeof input.closest === 'function' ? input.closest('.field') : null;
+ if (!field) return;
+ input.dataset.itemSuggestReady = 'true';
+ input.autocomplete = 'off';
+ field.classList.add('item-suggest-field');
+
+ const list = document.createElement('div');
+ list.id = 'itemSuggestions';
+ list.className = 'item-suggestions';
+ list.setAttribute('role', 'listbox');
+ list.setAttribute('aria-label', 'Tên hàng đã có trong đơn cũ');
+ list.hidden = true;
+ field.append(list);
+
+ input.setAttribute('role', 'combobox');
+ input.setAttribute('aria-autocomplete', 'list');
+ input.setAttribute('aria-haspopup', 'listbox');
+ input.setAttribute('aria-controls', list.id);
+ input.setAttribute('aria-expanded', 'false');
+
+ let candidates = [];
+ let activeIndex = -1;
+ function close() {
+  list.hidden = true;
+  input.setAttribute('aria-expanded', 'false');
+  input.removeAttribute('aria-activedescendant');
+  activeIndex = -1;
+ }
+ function setActive(index) {
+  activeIndex = index;
+  for (const option of list.children) {
+   const selected = Number(option.dataset.itemOption) === index;
+   option.setAttribute('aria-selected', String(selected));
+  }
+  if (index >= 0) input.setAttribute('aria-activedescendant', 'itemSuggestion' + index);
+  else input.removeAttribute('aria-activedescendant');
+ }
+ function selectItem(index) {
+  const match = candidates[index];
+  if (!match) return;
+  input.value = match.value;
+  // Bao dam co che bao chua luu va kiem tra input hien tai van hoat dong.
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  close();
+ }
+ function update() {
+  if (!authorized || !dataLoaded) { close(); return; }
+  candidates = findItemSuggestions(input.value, orders);
+  list.replaceChildren();
+  if (!candidates.length) { close(); return; }
+
+  candidates.forEach((item, index) => {
+   const option = document.createElement('div');
+   option.id = 'itemSuggestion' + index;
+   option.className = 'item-suggestion';
+   option.dataset.itemOption = String(index);
+   option.setAttribute('role', 'option');
+   option.setAttribute('aria-selected', 'false');
+   const name = document.createElement('span');
+   name.className = 'item-suggestion-name';
+   name.textContent = item.value;
+   const count = document.createElement('small');
+   count.className = 'item-suggestion-count';
+   count.textContent = item.count + ' đơn';
+   option.append(name, count);
+   list.append(option);
+  });
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  setActive(0);
+ }
+ input.addEventListener('input', update);
+ input.addEventListener('focus', update);
+ input.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !list.hidden) {
+   event.preventDefault();
+   close();
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+   if (list.hidden) update();
+   if (list.hidden) return;
+   event.preventDefault();
+   setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : -1) +
+    candidates.length) % candidates.length);
+  } else if (event.key === 'Enter' && !list.hidden && activeIndex >= 0) {
+   event.preventDefault();
+   selectItem(activeIndex);
+  }
+ });
+ // iOS Safari: de su kien cham chon xu ly truoc khi mat focus dong dropdown.
+ input.addEventListener('blur', () => window.setTimeout(close, 220));
+ list.addEventListener('click', event => {
+  const option = event.target.closest('[data-item-option]');
+  if (!option) return;
+  selectItem(Number(option.dataset.itemOption));
+ });
+}
+
+function initFormBindings(){
+initItemAutocomplete();
+if(page==='order'){$('cancelEdit').href=listReturn;$('backToOrders').href=listReturn;}
+bind('orderForm','submit',saveOrder);for(const id of ['fName','fItem'])bind(id,'input',()=>$(id).setCustomValidity(''));
+bind('orderForm','input',()=>editorDirty=true);bind('orderForm','change',()=>editorDirty=true);
+window.addEventListener('beforeunload',event=>{if((page==='order'||$('orderSheet')?.open)&&(busy||editorDirty)){event.preventDefault();event.returnValue='';}});
+}
+
+</script><script>function warning(message){if($('storageWarning')){$('storageWarning').textContent=message;$('storageWarning').hidden=!message;}}
+function notify(message){clearTimeout(toastTimer);$('notification').textContent=message;if($('editor')){$('dialogNotice').textContent=message;$('dialogNotice').hidden=false;}toastTimer=setTimeout(()=>{$('notification').textContent='';},4500);}
+function errorText(error){if(error?.status===401||error?.code==='PGRST301')return 'Phiên đăng nhập hết hạn. Vui lòng đăng xuất rồi đăng nhập lại.';return error?.message||'Không kết nối được máy chủ. Vui lòng kiểm tra mạng và thử lại.';}
+function setBusy(value){busy=value;document.body.dataset.busy=String(value);for(const id of ['saveButton','logoutButton'])if($(id))$(id).disabled=value;for(const button of document.querySelectorAll('.deliver-order'))button.disabled=value;for(const field of $('orderForm')?.querySelectorAll('input,select')||[])field.disabled=value;}
+
+const SUPABASE_URL='https://jsdpdfdyxfxvlxdovnkt.supabase.co';
+const SUPABASE_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpzZHBkZmR5eGZ4dmx4ZG92bmt0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTMxOTkwODksImV4cCI6MjEwODc3NTA4OX0.fhZsGKrJUCVR5Je8tFmO3X7jJa75xi3TIzRWBupnXG8';
+let cloud=null;
+try{cloud=window.createOrdersCloud(SUPABASE_URL,SUPABASE_ANON_KEY);}catch(error){window.cloudStartupError=error.message;}
+
+let page='index',params=new URLSearchParams(),listReturn='orders.html';
+let orders=[],editId=null,editVersion=null,toastTimer,currentPage=1,activeUser=null,authorized=false,busy=false,authEpoch=0,refreshSeq=0,channel=null,pollTimer=null;
+const PAGE_SIZE=10;
+let dataLoaded=false,editorReady=false,unreceivedCommissionOnly=false;
+let commissionAuditRows=[],commissionAuditReady=false,commissionAuditError='';
+
+let editorDirty=false;
+
+const originalGet=$;
+const activeIds=new Set(['syncStatus','refreshButton','storageWarning','pageTitle']);
+const view=p=>document.getElementById('spa-'+p);
+function listRoute(){return 'orders.html'+(listParams.size?'?'+listParams:'');}
+let listParams=new URLSearchParams(),memberRole='',pendingRoute=null,authPendingUser=null,refreshPromise=null,lastRefreshAt=0,auditPromise=null,refreshQueued=false,authEventVersion=0;
+const routeNames={index:'index.html',orders:'orders.html',order:'order.html',account:'account.html'};
+const scrollPositions={index:0,orders:0,order:0,account:0};
+function routeFromHash(){const [name,query='']=location.hash.slice(1).split('?');return {page:Object.hasOwn(routeNames,name)?name:'index',query:new URLSearchParams(query)};}
+function routeHash(p,q){return '#'+p+(q.size?'?'+q.toString():'');}
+function writeRoute(p,q,replace=false){const h=routeHash(p,q);if(location.hash!==h)history[replace?'replaceState':'pushState'](null,'',h);}
+function showSync(text){for(const p of Object.keys(routeNames)){const el=document.getElementById(p+'-syncStatus');if(el)el.textContent=text;}}
+function resetOrderForm(query){
+ $('orderForm').reset();editId=null;editVersion=null;editorReady=false;editorDirty=false;
+ $('saveButton').disabled=true;$('dialogNotice').hidden=true;
+ setText('pageTitle','Thêm đơn hàng');setText('formTitle','Thêm đơn mới');setText('formMode','Đơn mới');setText('saveButton','Thêm đơn hàng');setText('editNote','Thông tin chưa xác định hãy để “Chưa rõ”.');setText('createdDateHint','Ngày tạo đơn được ghi tự động theo giờ Việt Nam.');
+ $('cancelEdit').href=listReturn;$('backToOrders').href=listReturn;
+}
+function applyListParams(q){
+ params=new URLSearchParams(q);listParams=new URLSearchParams(q);unreceivedCommissionOnly=q.get('commission')==='unreceived';
+ $('q').value=q.get('q')||'';$('fSort').value=['newest','oldest','amount-asc','amount-desc'].includes(q.get('sort'))?q.get('sort'):'newest';
+ $('fDel').value=DEL.includes(q.get('del'))?q.get('del'):'all';
+ $('fDateMode').value=['month','range'].includes(q.get('time'))?q.get('time'):'all';$('fFrom').value=validDateKey(q.get('from')||'')?q.get('from'):'';$('fTo').value=validDateKey(q.get('to')||'')?q.get('to'):'';
+ $('fYear').value=q.get('year')||orderDateKey({createdAt:new Date().toISOString()}).slice(0,4);const m=Number(q.get('month'));$('fMonth').value=m>=1&&m<=12?String(m).padStart(2,'0'):'';
+ currentPage=Math.max(1,Number.isSafeInteger(Number(q.get('page')))?Number(q.get('page')):1);
+}
+function render(){
+ window.mayChatSync?.();window.quickOrderState?.syncSession();
+ if(!authorized||!dataLoaded)return;
+ if(page==='order'){initEditor();return;}if(page==='account')return;
+ if(page==='index'){renderStats(orders,0);return;}
+ const active=Number($('fDel').value!=='all')+Number(unreceivedCommissionOnly);$('moreFilterSummary').textContent=active?'· '+active+' đang lọc':'';
+ const list=filteredOrders(),total=list.filter(o=>o.del!=='Đã hủy').reduce((sum,o)=>sum+o.price,0);
+ renderStats(list,total);renderOrderList(list,total);
+}
+function navigate(p,q=new URLSearchParams(),{replace=false,fromHistory=false,force=false}={}){
+ if(!Object.hasOwn(routeNames,p))return;
+ if(!force&&(busy||window.quickOrderState?.isWorking?.()))return;
+ if(!force&&page==='order'&&(p!=='order'||q.toString()!==params.toString())&&(editorDirty||window.quickOrderState?.hasPending())&&!confirm('Có đơn chưa lưu. Bạn muốn rời trang?')){if(fromHistory)writeRoute(page,params,true);return;}
+ if(!force&&page==='order'&&(p!=='order'||q.toString()!==params.toString())&&window.quickOrderState?.hasPendingSave?.()){notify('Hãy đối chiếu lượt nhập chưa xác nhận trước khi rời trang.');if(fromHistory)writeRoute(page,params,true);return;}
+ if(page!==p)scrollPositions[page]=window.scrollY;
+ if(!authorized&&p!=='account'){pendingRoute={page:p,query:new URLSearchParams(q)};p='account';q=new URLSearchParams();}
+ const was=page;page=p;document.body.dataset.page=p;params=new URLSearchParams(q);
+ for(const name of Object.keys(routeNames))view(name).hidden=name!==p;
+ document.querySelectorAll('.app-nav a').forEach(a=>{const name=new URL(a.href,location.href).pathname.split('/').pop();if(name===routeNames[p])a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
+ if(p==='orders'){applyListParams(q.size?q:listParams);}
+ if(p==='order'){
+  listReturn=safeRoute(q.get('returnTo')||listRoute(),['orders.html'],'orders.html');
+  if(!window.quickOrderState?.hasPendingSave?.())window.quickOrderState?.reset();
+  resetOrderForm(q);
+  // Edit uses the original standalone page so quick import cannot overwrite an existing order.
+ }
+ writeRoute(p,p==='orders'?listParams:params,replace||fromHistory);
+ render();
+ if(p==='index'&&authorized&&dataLoaded&&commissionDateMode()&&!commissionAuditReady)loadAudit();
+ if(was!==p)requestAnimationFrame(()=>window.scrollTo(0,scrollPositions[p]));
+}
+function updateListUrlSPA(){
+ if(page!=='orders')return;const q=new URLSearchParams();if($('q').value)q.set('q',$('q').value);if($('fSort').value!=='newest')q.set('sort',$('fSort').value);if($('fDel').value!=='all')q.set('del',$('fDel').value);if(unreceivedCommissionOnly)q.set('commission','unreceived');appendDateParams(q);if(currentPage>1)q.set('page',currentPage);listParams=q;params=new URLSearchParams(q);writeRoute('orders',q,true);$('addOrder').href='order.html?returnTo='+encodeURIComponent(listRoute());
+}
+function spaAfterSave(saved){
+ orders=orders.some(o=>o.id===saved.id)?orders.map(o=>o.id===saved.id?saved:o):[saved,...orders];editorDirty=false;commissionAuditReady=false;notify('Đã lưu đơn hàng.');
+ const url=new URL(listReturn,location.href);navigate('orders',url.searchParams,{force:true});refreshOrders({silent:true});
+}
+async function loadAudit(){
+ if(auditPromise||!authorized||!commissionDateMode())return auditPromise;
+ const epoch=authEpoch,seq=refreshSeq;
+ auditPromise=(async()=>{try{const rows=await cloud.commissionHistory();if(epoch!==authEpoch||seq!==refreshSeq||!authorized)return;commissionAuditRows=rows;commissionAuditReady=true;commissionAuditError='';}catch(e){if(epoch!==authEpoch||seq!==refreshSeq)return;commissionAuditError=errorText(e);commissionAuditReady=false;}finally{auditPromise=null;if(epoch===authEpoch&&page==='index')render();}})();return auditPromise;
+}
+async function refreshOrders({silent=false}={}){
+ if(!authorized)return;if(refreshPromise){refreshQueued=true;return refreshPromise;}
+ const epoch=authEpoch,seq=++refreshSeq;showSync(dataLoaded?'Đang cập nhật…':'Đang tải đơn hàng…');
+ refreshPromise=(async()=>{try{
+  const list=await cloud.list();if(epoch!==authEpoch||seq!==refreshSeq||!authorized)return;
+  if(!Array.isArray(list)||!list.every(validOrder)||new Set(list.map(o=>o.id)).size!==list.length)throw new Error('Dữ liệu không hợp lệ');
+  orders=list;dataLoaded=true;lastRefreshAt=Date.now();commissionAuditReady=false;commissionAuditRows=[];commissionAuditError='';
+  render();for(const p of Object.keys(routeNames)){const el=document.getElementById(p+'-storageWarning');if(el)el.hidden=true;}
+  showSync('Đã đồng bộ · '+new Date().toLocaleTimeString('vi-VN'));if(page==='index'&&commissionDateMode())loadAudit();
+ }catch(e){if(epoch!==authEpoch)return;warning('Chưa tải được dữ liệu: '+errorText(e));showSync('Kết nối gián đoạn · dữ liệu có thể chưa cập nhật');if(!silent)notify(errorText(e));}
+ finally{refreshPromise=null;if(refreshQueued){refreshQueued=false;if(authorized&&!busy)queueMicrotask(()=>refreshOrders({silent:true}));}}})();return refreshPromise;
+}
+function stopSync(){clearInterval(pollTimer);pollTimer=null;if(channel){cloud.client.removeChannel(channel);channel=null;}}
+async function applySession(session){
+ const user=session?.user||null;if(user&&(authorized&&activeUser?.id===user.id||authPendingUser===user.id))return;
+ const epoch=++authEpoch;authPendingUser=user?.id||null;stopSync();authorized=false;activeUser=user;orders=[];dataLoaded=false;commissionAuditRows=[];commissionAuditReady=false;commissionAuditError='';lastRefreshAt=0;editorReady=false;editorDirty=false;editId=null;editVersion=null;
+ $('rows').replaceChildren();$('stats').replaceChildren();$('orderForm').reset();window.accountToolsReset?.();window.quickOrderState?.resetForSession();window.mayChatSync?.();setBusy(false);
+ $('authPanel').hidden=false;$('accountDetails').hidden=true;
+ if(!user){navigate('account',new URLSearchParams(),{replace:true,force:true});setText('authStatus','Nhập tài khoản do chủ cửa hàng cấp.');authPendingUser=null;return;}
+ setText('authStatus','Đang kiểm tra quyền truy cập…');
+ try{const member=await cloud.member();if(epoch!==authEpoch)return;authorized=true;memberRole=member.role;authPendingUser=null;
+ $('authPanel').hidden=true;$('accountDetails').hidden=false;$('logoutButton').hidden=false;setText('memberEmail',user.email);setText('accountGreeting',memberRole==='admin'?'Chào Admin':'Chào '+(user.email||'bạn').split('@')[0]);setText('authStatus','');
+ const target=pendingRoute||routeFromHash();pendingRoute=null;navigate(target.page,target.query,{replace:true,force:true});
+ channel=cloud.client.channel('shared-orders-spa').on('postgres_changes',{event:'*',schema:'public',table:'orders'},()=>{if(!busy)refreshOrders({silent:true});else refreshQueued=true;}).subscribe();
+ pollTimer=setInterval(()=>{if(!document.hidden&&!busy)refreshOrders({silent:true});},60000);refreshOrders();
+ }catch(e){if(epoch!==authEpoch)return;authPendingUser=null;setText('authStatus',errorText(e));navigate('account',new URLSearchParams(),{replace:true,force:true});}
+}
+async function startCloud(){
+ if(!cloud){setText('authStatus',window.cloudStartupError||'Không kết nối được');return;}
+ const initial=authEventVersion;cloud.client.auth.onAuthStateChange((_event,session)=>{authEventVersion++;setTimeout(()=>applySession(session),0);});
+ try{const {data,error}=await cloud.client.auth.getSession();if(error)throw error;if(initial===authEventVersion)await applySession(data.session);}catch(e){setText('authStatus',errorText(e));}
+}
+
+
+updateListUrl=updateListUrlSPA;
+const initialRoute=routeFromHash();pendingRoute=initialRoute;
+page='orders';document.body.dataset.page=page;params=new URLSearchParams();initOrderList();
+page='order';document.body.dataset.page=page;initFormBindings();
+page='account';document.body.dataset.page=page;initStatsRangeSettings();
+bind('loginForm','submit',async e=>{e.preventDefault();if(!cloud)return;$('loginButton').disabled=true;setText('authStatus','Đang đăng nhập…');try{const login=$('email').value.trim();if(!login)throw Error('Vui lòng nhập tên đăng nhập.');const {data,error}=await cloud.client.auth.signInWithPassword({email:login.includes('@')?login:login+'@admin.com',password:$('password').value});if(error)throw error;$('password').value='';await applySession(data.session);}catch(e){setText('authStatus','Đăng nhập không thành công. '+errorText(e));}finally{$('loginButton').disabled=false;}});
+bind('logoutButton','click',async()=>{if(busy||window.quickOrderState?.isWorking?.())return;if(window.quickOrderState?.hasPending()&&!confirm('Có đơn chưa lưu. Bạn muốn đăng xuất?'))return;const {error}=await cloud.client.auth.signOut({scope:'local'});if(error){notify(errorText(error));return;}try{sessionStorage.removeItem('may-orders-cache-v1:'+activeUser?.id);}catch{}await applySession(null);});
+document.querySelectorAll('[id$="-refreshButton"]').forEach(el=>el.addEventListener('click',()=>refreshOrders()));
+document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(!a||e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||a.target==='_blank')return;const url=new URL(a.href,location.href);if(url.origin!==location.origin)return;const name=url.pathname.split('/').pop(),target=Object.keys(routeNames).find(k=>routeNames[k]===name);if(!target)return;if(target==='order'&&url.searchParams.has('id'))return;e.preventDefault();navigate(target,url.searchParams);});
+window.addEventListener('popstate',()=>{const r=routeFromHash();navigate(r.page,r.query,{fromHistory:true});});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&authorized&&!busy&&Date.now()-lastRefreshAt>15000)refreshOrders({silent:true});});
+navigate('account',new URLSearchParams(),{replace:true,force:true});page='index';document.body.dataset.page='index';
+setTimeout(()=>{page='account';document.body.dataset.page='account';startCloud();},0);
+</script><script src="account-tools.js"></script><script src="em-kem-settings.js"></script><script src="login-assistant.js"></script><script src="quick-order-parser.js"></script><script src="quick-order-flow.js"></script><script src="quick-order-import.js"></script><script src="order-assistant.js"></script></body></html>
