@@ -66,6 +66,12 @@ const mock='window.createOrdersCloud=()=>{let rows='+JSON.stringify(fixture)+';l
  const quickCards=page.locator('.qo-card');
  assert.equal(await quickCards.count(),2);
  assert.equal(await quickCards.first().locator('[data-qo-field="amountVnd"]').inputValue(),'930');
+ const moneyFields=await quickCards.first().locator('[data-qo-field="amountVnd"], [data-qo-field="commissionVnd"]').evaluateAll(fields=>fields.map(field=>({
+   top: field.getBoundingClientRect().top,
+   label: field.labels[0].textContent
+ })));
+ assert.deepEqual(moneyFields.map(field=>field.label),['Thành tiền (k)','Hoa hồng (k)']);
+ assert.equal(moneyFields[0].top,moneyFields[1].top);
  assert.equal(await quickCards.last().locator('.qo-source pre').isVisible(),true);
  assert.equal(await quickCards.last().locator('[data-qo-select]').isChecked(),false);
  await quickCards.first().locator('[data-qo-field="commissionVnd"]').fill('15');

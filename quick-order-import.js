@@ -224,7 +224,7 @@
       input.value = amountInput(draft[key]);
     } else input.value = draft[key] ?? '';
     wrap.append(title, input);
-    if (key === 'amountVnd') { const hint = element('small', 'qo-subtle', '340 = 340.000 ₫ · Thành tiền cả đơn'); hint.id = id + '-hint'; input.setAttribute('aria-describedby', hint.id); wrap.append(hint); }
+    if (key === 'amountVnd') { const hint = element('small', 'qo-subtle', '340 = 340.000 ₫'); hint.id = id + '-hint'; input.setAttribute('aria-describedby', hint.id); wrap.append(hint); }
     return wrap;
   }
 
@@ -249,7 +249,7 @@
     const source = element('details', 'qo-source'); source.append(element('summary', '', 'Xem nội dung gốc'), element('pre', '', draft.sourceText)); detail.append(source);
     const fields = element('fieldset', 'qo-fields'); fields.disabled = !!draft.saved;
     fields.append(draftField(draft, 'name', 'Tên khách'), draftField(draft, 'item', 'Hàng mua'),
-      draftField(draft, 'amountVnd', 'Thành tiền · nghìn đồng'), draftField(draft, 'commissionVnd', 'Hoa hồng · nghìn đồng'),
+      draftField(draft, 'amountVnd', 'Thành tiền (k)'), draftField(draft, 'commissionVnd', 'Hoa hồng (k)'),
       draftField(draft, 'pay', 'Thanh toán', 'text', payments), draftField(draft, 'del', 'Giao hàng', 'text', deliveries),
       draftField(draft, 'note', 'Ghi chú'));
     detail.append(fields);
