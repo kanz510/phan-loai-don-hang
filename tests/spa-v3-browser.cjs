@@ -61,6 +61,21 @@ const mock='window.createOrdersCloud=()=>{let rows='+JSON.stringify(fixture)+';l
  }
  await page.locator('#quickOrderOpen').click();
  assert.equal(await page.locator('#quickOrderPanel').isVisible(),true);
+ await page.locator('#quickOrderText').fill('Thu Kiều\n- Son Dior 029 unbox + túi hãng 380k\n- Son Dior 009 fullbox 550k\nYen Trang IG\n- Son Dior 009 unbox 340k + túi\nTổng 380k');
+ await page.locator('#quickOrderScan').click();
+ const quickCards=page.locator('.qo-card');
+ assert.equal(await quickCards.count(),2);
+ assert.equal(await quickCards.first().locator('[data-qo-field="amountVnd"]').inputValue(),'930');
+ assert.equal(await quickCards.last().locator('.qo-source pre').isVisible(),true);
+ assert.equal(await quickCards.last().locator('[data-qo-select]').isChecked(),false);
+ await quickCards.first().locator('[data-qo-field="commissionVnd"]').fill('15');
+ assert.match(await page.locator('#quickOrderSelected').innerText(),/1\/2/);
+ assert.equal(digits(await page.locator('#quickOrderCommission').innerText()),'15000');
+ assert.equal(await page.locator('.qo-savebar').evaluate(bar=>bar.scrollWidth<=bar.clientWidth),true);
+ await page.locator('#quickOrderSelectReview').click();
+ assert.equal(digits(await page.locator('#quickOrderTotal').innerText()),'1310000');
+ await page.locator('#quickOrderNew').click();
+ assert.deepEqual(await page.evaluate(()=>window.testWrites),['update']);
  await page.locator('#quickOrderManual').click();
  assert.equal(await page.locator('#orderForm').isVisible(),true);
  if(process.env.SPA_ENTRY!==undefined){

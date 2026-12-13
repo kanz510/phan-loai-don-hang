@@ -34,8 +34,15 @@
   function savedNote(draft) {
     return (draft.note || '').trim();
   }
-  function issuesFor(draft) {
-    const issues = parser.validateDraft(draft);
+  function issuesFor(draft, fieldsOnly = false) {
+    const issues = parser.validateDraft({ ...draft, reviewed: fieldsOnly });
+    if (!fieldsOnly && draft.originalItem?.includes('+') && draft.item !== draft.originalItem) {
+      const missing = flow.missingProducts(draft.originalItem, draft.item);
+      if (missing.length) issues.push({ code: 'unparsed_text', message: 'Hàng mua có thể thiếu ' + missing.join(', ') + '. Hãy đối chiếu nội dung gốc.' });
+    }
+    if (!fieldsOnly && Number.isSafeInteger(draft.originalAmountVnd) && draft.amountVnd !== draft.originalAmountVnd) {
+      issues.push({ code: 'amount_edited', message: 'Thành tiền đã quét là ' + money(draft.originalAmountVnd) + '. Hãy kiểm tra số mới và phép tính trong ghi chú.' });
+    }
     if (!Number.isSafeInteger(draft.commissionVnd) || draft.commissionVnd < 0 || draft.commissionVnd > 9000000000000) {
       issues.push({ code: 'invalid_commission', message: 'Hoa hồng cần là số tiền hợp lệ, từ 0 trở lên.' });
     }
@@ -44,8 +51,12 @@
     if (savedNote(draft).length > 2000) issues.push({ code: 'invalid_note', message: 'Ghi chú tối đa 2.000 ký tự. Hãy rút gọn trước khi thêm.' });
     return issues;
   }
-  // Structural warnings remain visible until the batch is confirmed; invalid fields still block saving.
-  function selectable(draft) { return !draft.saved && !issuesFor({ ...draft, reviewed: true }).length; }
+  // An exact, local sum is informational. Every other warning requires a
+  // deliberate selection, and even that cannot override invalid fields.
+  function needsReview(draft) { return issuesFor(draft).some(issue => issue.code !== 'calculated_total'); }
+  function selectable(draft) { return !draft.saved && draft.priceBasis === 'total' && !issuesFor(draft, true).length; }
+  function autoSelectable(draft) { return selectable(draft) && !needsReview(draft); }
+  function unprocessed(draft) { return draft.issues.some(issue => issue.code === 'ai_unprocessed' || issue.code === 'ai_skipped'); }
   function isDemo() { return window.QuickOrderDemo?.isDemo === true && typeof cloud !== 'undefined' && cloud?.isDemo === true; }
   function canSave() { return isDemo() || (typeof cloud !== 'undefined' && typeof cloud?.importOrders === 'function' && typeof authorized !== 'undefined' && authorized && typeof dataLoaded !== 'undefined' && dataLoaded); }
   function currentUser() { return typeof activeUser !== 'undefined' ? activeUser?.id || null : null; }
@@ -95,7 +106,9 @@
     // Do not turn an unresolved sentence into a confirmed product.
     const rule = original && !draft.issues.some(i => ['unparsed_text', 'multiple_money', 'missing_item'].includes(i.code))
       ? readAliases().find(r => aliasKey(r.from) === aliasKey(original)) : null;
-    if (rule) { draft.item = rule.to; draft.aliasApplied = original; }
+    if (rule && !(original.includes('+') && flow.missingProducts(original, rule.to).length)) {
+      draft.item = rule.to; draft.aliasApplied = original;
+    }
     draft.originalItem = original;
     return draft;
   }
@@ -159,8 +172,14 @@
       <div class="qo-results-head"><div><span class="qo-kicker">KIỂM TRA TRƯỚC KHI THÊM</span><h4 id="quickOrderResultsTitle" tabindex="-1">Đơn đã quét</h4></div><button type="button" class="secondary qo-text-button" id="quickOrderNew">Nhập đợt mới</button></div>
       <div class="qo-summary" id="quickOrderSummary" aria-live="polite"></div>
       <div class="qo-results-tools"><div class="qo-filters" role="group" aria-label="Lọc đơn nháp"><button type="button" class="secondary" data-qo-filter="all" aria-pressed="true">Tất cả</button><button type="button" class="secondary" data-qo-filter="review" aria-pressed="false">Cần xem lại</button></div><button type="button" class="secondary qo-text-button" id="quickOrderSelect">Chọn đơn hợp lệ</button></div>
+      <button type="button" class="secondary qo-review-select" id="quickOrderSelectReview" hidden></button>
       <div class="qo-cards" id="quickOrderCards"></div>
-      <div class="qo-savebar"><div><span id="quickOrderSelected">Chưa chọn đơn</span><strong id="quickOrderTotal">0 ₫</strong></div><button type="button" id="quickOrderSave" disabled>Thêm đơn</button><p id="quickOrderSaveHint"></p></div>
+      <div class="qo-savebar">
+        <div><span id="quickOrderSelected"></span><strong id="quickOrderTotal"></strong><span id="quickOrderCommission"></span></div>
+        <button type="button" id="quickOrderSave" disabled>Thêm đơn</button>
+        <p id="quickOrderRemaining" aria-live="polite"></p>
+        <p id="quickOrderSaveHint"></p>
+      </div>
     </section>`;
   manualForm.after(view);
   const byId = id => document.getElementById(id);
@@ -226,6 +245,8 @@
     summary.append(previewText, element('strong', 'qo-preview-price')); card.append(summary);
     const detail = element('div', 'qo-detail'); detail.id = 'qo-detail-' + draft.id; card.append(detail);
     if (!state.expanded.has(draft.id)) state.expanded.set(draft.id, !draft.saved && !!issuesFor(draft).length);
+    const problems = element('ul', 'qo-issues'); problems.dataset.qoIssues = ''; detail.append(problems);
+    const source = element('details', 'qo-source'); source.append(element('summary', '', 'Xem nội dung gốc'), element('pre', '', draft.sourceText)); detail.append(source);
     const fields = element('fieldset', 'qo-fields'); fields.disabled = !!draft.saved;
     fields.append(draftField(draft, 'name', 'Tên khách'), draftField(draft, 'item', 'Hàng mua'),
       draftField(draft, 'amountVnd', 'Thành tiền · nghìn đồng'), draftField(draft, 'commissionVnd', 'Hoa hồng · nghìn đồng'),
@@ -234,21 +255,24 @@
     detail.append(fields);
     const remember = element('button', 'secondary qo-remember', 'Ghi nhớ cách viết tắt'); remember.type = 'button'; remember.dataset.qoRemember = draft.id; detail.append(remember);
     const aliasInfo = element('p', 'qo-subtle qo-alias-info'); detail.append(aliasInfo);
-    const problems = element('ul', 'qo-issues'); problems.dataset.qoIssues = ''; detail.append(problems);
-    const source = element('details', 'qo-source'); source.append(element('summary', '', 'Xem nội dung gốc'), element('pre', '', draft.sourceText)); detail.append(source);
     state.cards.set(draft.id, card);
     return card;
   }
 
   function updateCard(draft) {
     const card = state.cards.get(draft.id); if (!card) return;
-    const issues = issuesFor(draft), valid = !issues.length;
+    const issues = issuesFor(draft), review = needsReview(draft);
     const eligible = selectable(draft);
     if (!eligible) draft.selected = false;
     const checkbox = card.querySelector('[data-qo-select]'); checkbox.checked = !!draft.selected; checkbox.disabled = !eligible || locked();
     const badge = card.querySelector('[data-qo-badge]');
-    badge.textContent = draft.saved ? (isDemo() ? 'Đã thêm vào demo' : 'Đã thêm') : valid ? 'Đủ thông tin' : 'Cần xem lại';
-    card.classList.toggle('needs-review', !valid && !draft.saved); card.classList.toggle('is-saved', !!draft.saved);
+    badge.textContent = draft.saved ? (isDemo() ? 'Đã thêm vào demo' : 'Đã thêm') :
+      unprocessed(draft) ? 'Chưa xử lý' : review ? 'Cần xem lại' : issues.length ? 'Đã tính tổng' : 'Đủ thông tin';
+    if (review && !draft.saved && !card.classList.contains('needs-review')) {
+      card.querySelector('.qo-source').setAttribute('open', '');
+      state.expanded.set(draft.id, true);
+    }
+    card.classList.toggle('needs-review', review && !draft.saved); card.classList.toggle('is-saved', !!draft.saved);
     const opened = !!state.expanded.get(draft.id);
     card.querySelector('.qo-detail').hidden = !opened;
     const toggle = card.querySelector('[data-qo-toggle]');
@@ -262,7 +286,7 @@
     remember.disabled = locked() || !eligible;
     const info = card.querySelector('.qo-alias-info'); info.textContent = draft.aliasApplied ? 'Đã áp dụng cách viết tắt: ' + draft.aliasApplied : ''; info.hidden = !info.textContent;
     const problems = card.querySelector('[data-qo-issues]');
-    problems.replaceChildren(...issues.map(issue => element('li', '', issue.message))); problems.hidden = valid || !!draft.saved;
+    problems.replaceChildren(...issues.map(issue => element('li', '', issue.message))); problems.hidden = !issues.length || !!draft.saved;
     card.querySelector('fieldset').disabled = !!draft.saved || locked();
     for (const control of card.querySelectorAll('[data-qo-field]')) {
       const key = control.dataset.qoField;
@@ -273,30 +297,67 @@
     }
   }
 
-  function updateSummary() {
+  function batchSummary() {
     const pending = state.drafts.filter(draft => !draft.saved);
-    const ready = pending.filter(draft => !issuesFor(draft).length);
     const eligible = pending.filter(selectable);
+    const ready = eligible.filter(draft => !needsReview(draft));
+    const reviewable = eligible.filter(draft => !ready.includes(draft) && !unprocessed(draft) && !draft.selected);
     const selected = eligible.filter(draft => draft.selected);
+    const flagged = selected.filter(draft => !ready.includes(draft));
+    const unselected = pending.length - selected.length;
+    const review = pending.length - ready.length;
+    const unresolved = pending.filter(draft => !eligible.includes(draft) || (unprocessed(draft) && !draft.selected)).length;
+    const saved = state.drafts.length - pending.length;
+    const zero = selected.filter(draft => draft.commissionVnd === 0).length;
+    return {
+      ready, selected, reviewable, review, flagged, unselected, unresolved, zero,
+      count: 'Đã chọn ' + selected.length + '/' + state.drafts.length + ' đơn' + (saved ? ' · Đã lưu ' + saved : ''),
+      total: money(selected.reduce((sum, draft) => sum + draft.amountVnd, 0)),
+      commission: money(selected.reduce((sum, draft) => sum + draft.commissionVnd, 0)),
+      remaining: unselected + ' chưa chọn · ' + review + ' cần xem lại' + (unresolved ? ' · ' + unresolved + ' chưa xử lý' : '')
+    };
+  }
+
+  function confirmation(batch) {
+    const lines = [batch.count, 'Tổng tiền đơn ' + batch.total, 'Tổng hoa hồng ' + batch.commission, batch.remaining];
+    if (batch.unselected) lines.push('Chỉ lưu phần đã chọn. Còn ' + batch.unselected + ' đơn chưa lưu, trong đó ' + batch.unresolved + ' chưa xử lý.');
+    if (batch.flagged.length) {
+      const names = batch.flagged.slice(0, 5).map(draft => draft.name.slice(0, 35)).join(', ');
+      lines.push('Đã chọn ' + batch.flagged.length + ' đơn có cảnh báo (' + names + (batch.flagged.length > 5 ? '…' : '') + ').');
+    }
+    if (batch.zero) lines.push('Giữ hoa hồng 0 ₫ cho ' + batch.zero + ' đơn đã chọn?');
+    lines.push('Bấm OK để xác nhận và thêm ' + batch.selected.length + ' đơn.');
+    return lines.join('\n');
+  }
+
+  function updateSummary() {
+    const batch = batchSummary();
+    const { ready, selected, reviewable } = batch;
     const changed = state.drafts.length && sourceInput.value !== state.source;
     byId('quickOrderSummary').replaceChildren(
       element('span', 'qo-summary-total', state.drafts.length + ' đơn tìm thấy'),
       element('span', 'qo-summary-ready', ready.length + ' đủ thông tin'),
-      element('span', 'qo-summary-review', (pending.length - ready.length) + ' cần xem lại')
+      element('span', 'qo-summary-review', batch.review + ' cần xem lại')
     );
-    byId('quickOrderSelected').textContent = 'Đã chọn ' + selected.length + ' đơn';
-    byId('quickOrderTotal').textContent = money(selected.reduce((sum, draft) => sum + draft.amountVnd, 0));
+    byId('quickOrderSelected').textContent = batch.count;
+    byId('quickOrderTotal').textContent = batch.total;
+    byId('quickOrderCommission').textContent = 'Hoa hồng ' + batch.commission;
+    byId('quickOrderRemaining').textContent = batch.remaining;
     saveButton.textContent = state.saving ? 'Đang thêm…' : state.pendingSave ? 'Kiểm tra và thử lưu lại' : 'Thêm ' + selected.length + ' đơn' + (isDemo() ? ' vào demo' : '');
     saveButton.disabled = state.saving || state.scanning || (!selected.length && !state.pendingSave) || !!changed || !canSave();
     const saveHint = byId('quickOrderSaveHint');
-    saveHint.textContent = isDemo() ? 'Đơn chỉ lưu trong bản demo trên trình duyệt này.' : 'Chỉ các đơn đã chọn mới được thêm vào danh sách chung.';
+    saveHint.textContent = (isDemo() ? 'Chỉ lưu trong bản demo. ' : '') + (batch.zero ? batch.zero + ' đơn đã chọn có hoa hồng 0 ₫.' : '');
     if (state.pendingSave && !isDemo()) {
       saveHint.textContent = 'Đợt này đang chờ xác nhận. ';
       const link = element('a', '', 'Đối chiếu danh sách ở tab mới');
       link.href = 'orders.html'; link.target = '_blank'; link.rel = 'noopener'; saveHint.append(link);
     }
-    byId('quickOrderSelect').textContent = eligible.length && eligible.every(draft => draft.selected) ? 'Bỏ chọn tất cả' : 'Chọn đơn hợp lệ';
-    byId('quickOrderSelect').disabled = locked() || !eligible.length;
+    byId('quickOrderSelect').textContent = selected.length && ready.every(draft => draft.selected) ? 'Bỏ chọn tất cả' : 'Chọn đơn hợp lệ';
+    byId('quickOrderSelect').disabled = locked() || (!ready.length && !selected.length);
+    const includeWarnings = byId('quickOrderSelectReview');
+    includeWarnings.hidden = !reviewable.length;
+    includeWarnings.disabled = locked();
+    includeWarnings.textContent = 'Chọn thêm ' + reviewable.length + ' đơn có cảnh báo';
     byId('quickOrderScan').disabled = locked() || !sourceInput.value.trim();
     byId('quickOrderScan').textContent = state.scanning ? 'Em Kem đang hỗ trợ…' : '✦ Quét danh sách';
     for (const id of ['quickOrderPaste', 'quickOrderNew']) byId(id).disabled = locked();
@@ -311,7 +372,7 @@
     state.cards.clear(); cards.replaceChildren();
     const ids = new Set(state.drafts.map(d => d.id)); for (const id of state.expanded.keys()) if (!ids.has(id)) state.expanded.delete(id);
     state.drafts.forEach((draft, index) => {
-      if (state.filter === 'review' && (draft.saved || !issuesFor(draft).length)) return;
+      if (state.filter === 'review' && (draft.saved || !needsReview(draft))) return;
       cards.append(makeCard(draft, index)); updateCard(draft);
     });
     if (!cards.children.length) cards.append(element('p', 'qo-empty', 'Không còn đơn nào cần xem lại.'));
@@ -342,12 +403,22 @@
   });
   function prepareDraft(draft) {
     const next = applyAlias({ ...draft, id: crypto.randomUUID(), importId: crypto.randomUUID(), commissionVnd: 0, saved: false, reviewed: false, issues: [...(draft.issues || [])] });
+    next.originalAmountVnd = draft.amountVnd;
     const currentOrders = typeof orders !== 'undefined' && (isDemo() || canSave()) ? orders : [];
     if (currentOrders.some(order => normalizeText(order.name) === normalizeText(next.name) && normalizeText(order.item) === normalizeText(next.item) && Math.round(order.price * 1000) === next.amountVnd)) {
       next.issues.push({ code: 'existing_duplicate', message: 'Đã có đơn cùng khách, sản phẩm và số tiền trong danh sách. Hãy kiểm tra trước khi thêm lại.' });
     }
-    next.selected = selectable(next) && !next.issues.some(issue => ['existing_duplicate', 'possible_duplicate'].includes(issue.code));
+    next.selected = autoSelectable(next);
     return next;
+  }
+  function markUnprocessed(ids, skipped = false) {
+    for (const draft of state.drafts) {
+      if (!ids.has(draft.id)) continue;
+      draft.selected = false;
+      draft.issues.push(skipped
+        ? { code: 'ai_skipped', message: 'Chưa xử lý vì đã đủ 20 đoạn hỗ trợ. Hãy đối chiếu hoặc bổ sung đơn này.' }
+        : { code: 'ai_unprocessed', message: 'Em Kem chưa xử lý đủ đoạn này. Hãy đối chiếu từng món và số tiền với nội dung gốc.' });
+    }
   }
   async function askAI(segments, signal, identity, epoch) {
     const { data, error } = await cloud.client.auth.getSession();
@@ -365,7 +436,7 @@
     if (locked()) return;
     if (state.drafts.some(draft => !draft.saved) && !confirm('Quét lại sẽ thay danh sách đơn nháp và các chỉnh sửa bên dưới. Tiếp tục?')) return;
     const epoch = ++state.scanEpoch, identity = currentUser(), auth = sessionEpoch();
-    let timer;
+    let timer, plan;
     try {
       const result = parser.parse(sourceInput.value);
       state.drafts = result.drafts.map(prepareDraft);
@@ -376,9 +447,13 @@
       message(warnings.join(' ')); renderCards();
       byId('quickOrderResultsTitle').focus({ preventScroll: true });
       byId('quickOrderResultsTitle').scrollIntoView({ block: 'start', behavior: 'smooth' });
-      const plan = flow.aiCandidates(state.drafts);
+      plan = flow.aiCandidates(state.drafts);
       if (isDemo() || !plan.segments.length) return;
-      if (!canSave()) { message('Đã quét trên thiết bị. Hãy đăng nhập để Em Kem hỗ trợ phần chưa rõ.'); return; }
+      markUnprocessed(new Set(plan.skippedIds), true);
+      if (!canSave()) {
+        markUnprocessed(new Set(plan.segments.map(segment => segment.id)));
+        message('Đã quét trên thiết bị. Hãy đăng nhập để Em Kem hỗ trợ phần chưa rõ.'); return;
+      }
       state.scanning = true; state.controller = new AbortController();
       const controller = state.controller;
       timer = setTimeout(() => controller.abort(), 45000);
@@ -387,10 +462,14 @@
       if (epoch !== state.scanEpoch || auth !== sessionEpoch() || identity !== currentUser()) return;
       const merged = flow.mergeAI(state.drafts, plan.segments, payload);
       state.drafts = merged.drafts.map(draft => draft.importId ? draft : prepareDraft(draft));
-      const detail = merged.replaced ? 'Em Kem đã hỗ trợ ' + merged.replaced + ' đoạn. Kiểm tra các đơn được đánh dấu trước khi thêm.' : 'Em Kem chưa tách chắc chắn phần còn lại. Bạn có thể sửa trực tiếp các ô bên dưới.';
-      message(detail + (plan.skipped ? ' Còn ' + plan.skipped + ' đoạn chưa rõ; mỗi lượt Em Kem hỗ trợ tối đa 20 đoạn.' : ''));
+      const unresolved = new Set(merged.unresolvedIds);
+      for (const draft of state.drafts) if (draft.aiAssisted && !selectable(draft)) unresolved.add(draft.id);
+      markUnprocessed(unresolved);
+      message('Em Kem đã hỗ trợ ' + merged.replaced + ' đoạn. Còn ' + (unresolved.size + plan.skipped) + ' bản nháp chưa xử lý.' +
+        (plan.skipped ? ' Có ' + plan.skipped + ' đoạn vượt giới hạn 20 đoạn.' : '') + ' Kiểm tra các thẻ được đánh dấu trước khi thêm.');
     } catch (error) {
       if (epoch !== state.scanEpoch || auth !== sessionEpoch() || identity !== currentUser()) return;
+      if (state.scanning) markUnprocessed(new Set(plan.segments.map(segment => segment.id)));
       message(state.scanning ? (error.name === 'AbortError' ? 'Em Kem phản hồi chậm.' : (error.message || 'Em Kem chưa hỗ trợ được.')) + ' Các đơn đã quét vẫn được giữ; bạn có thể sửa phần cần xem lại.' : error.message || 'Chưa đọc được danh sách. Hãy kiểm tra lại nội dung.', true);
     } finally {
       clearTimeout(timer);
@@ -400,14 +479,14 @@
   view.addEventListener('input', event => {
     const control = event.target.closest('[data-qo-field]'); if (!control || locked()) return;
     const draft = state.drafts.find(row => row.id === control.dataset.qoDraft); if (!draft || draft.saved) return;
-    const wasValid = selectable(draft), key = control.dataset.qoField;
+    const wasValid = autoSelectable(draft), key = control.dataset.qoField;
     if (key === 'amountVnd') {
       draft.amountVnd = amountValue(control.value); draft.candidateAmountVnd = draft.amountVnd;
       draft.priceBasis = draft.amountVnd === null ? 'missing' : 'total';
-      if (draft.issues.some(i => i.code === 'calculated_total') && !draft.issues.some(i => i.code === 'calculation_edited')) draft.issues.push({code:'calculation_edited', message:'Bạn đã sửa thành tiền. Hãy cập nhật phép tính và số còn phải thu trong ghi chú nếu cần.'});
     } else if (key === 'commissionVnd') draft.commissionVnd = amountValue(control.value) ?? 0;
     else draft[key] = control.value;
-    if (!wasValid && selectable(draft) && !draft.issues.some(issue => ['existing_duplicate', 'possible_duplicate'].includes(issue.code))) draft.selected = true;
+    if (key !== 'commissionVnd' && needsReview(draft)) draft.selected = false;
+    if (!wasValid && autoSelectable(draft)) draft.selected = true;
     updateCard(draft); updateSummary();
   });
   view.addEventListener('change', event => {
@@ -425,9 +504,14 @@
   });
   byId('quickOrderSelect').addEventListener('click', () => {
     if (locked()) return;
-    const ready = state.drafts.filter(selectable);
-    const selected = !ready.every(draft => draft.selected);
-    for (const draft of ready) { draft.selected = selected; updateCard(draft); }
+    const { ready, selected } = batchSummary();
+    const clear = selected.length && ready.every(draft => draft.selected);
+    for (const draft of clear ? selected : ready) { draft.selected = !clear; updateCard(draft); }
+    updateSummary();
+  });
+  byId('quickOrderSelectReview').addEventListener('click', () => {
+    if (locked()) return;
+    for (const draft of batchSummary().reviewable) { draft.selected = true; updateCard(draft); }
     updateSummary();
   });
   byId('quickOrderNew').addEventListener('click', () => {
@@ -438,13 +522,11 @@
   saveButton.addEventListener('click', async () => {
     if (state.saving || state.scanning || !canSave() || sourceInput.value !== state.source || (typeof busy !== 'undefined' && busy)) return;
     const identity = currentUser(), auth = sessionEpoch(), epoch = state.scanEpoch;
-    const selected = state.pendingSave ? state.drafts.filter(draft => state.pendingSave.rows.some(row => row.importId === draft.importId)) : state.drafts.filter(draft => draft.selected && selectable(draft));
+    const batch = batchSummary();
+    const { selected } = batch;
     if (!selected.length) return;
     if (!state.pendingSave) {
-      const total = money(selected.reduce((sum, draft) => sum + draft.amountVnd, 0));
-      const reviewCount = selected.filter(draft => issuesFor(draft).length).length;
-      const warning = reviewCount ? '\nCó ' + reviewCount + ' đơn được đánh dấu cần xem lại, bao gồm cảnh báo AI hoặc trùng lặp nếu có.' : '';
-      if (!confirm('Xác nhận đã đọc và kiểm tra ' + selected.length + ' đơn đã chọn, tổng ' + total + '?' + warning + '\nBấm OK để thêm đơn.')) return;
+      if (!confirm(confirmation(batch))) return;
       state.pendingSave = { rows: flow.snapshotRows(selected), userId: identity, uncertain: false, createdAt: new Date().toISOString() };
       try { persistPending(); }
       catch { state.pendingSave = null; message('Chưa chuẩn bị được bản lưu chống trùng trên trình duyệt. Hãy cho phép lưu dữ liệu trang rồi thử lại; chưa có đơn nào được gửi.', true); renderCards(); return; }
@@ -464,7 +546,8 @@
       for (const draft of selected) { draft.saved = true; draft.selected = false; }
       const success = byId('quickOrderSuccess'); success.replaceChildren(
         element('strong', '', 'Đã thêm ' + selected.length + ' đơn' + (isDemo() ? ' vào bản demo.' : ' vào danh sách.')),
-        element('span', '', 'Tổng giá trị ' + money(selected.reduce((sum, draft) => sum + draft.amountVnd, 0)) + '.')
+        element('span', '', 'Tổng tiền ' + batch.total + ' · Hoa hồng ' + batch.commission + '.'),
+        element('span', '', batch.unselected ? 'Còn ' + batch.unselected + ' đơn chưa lưu, trong đó ' + batch.unresolved + ' chưa xử lý.' : 'Đã lưu hết danh sách.')
       );
       const link = element('a', '', 'Xem danh sách đơn'); link.href = 'orders.html'; success.append(link); success.hidden = false;
       if (typeof refreshOrders === 'function') await refreshOrders({ silent: true });
@@ -505,6 +588,8 @@
         try { if (raw.length <= 1000000) saved = JSON.parse(raw); } catch { /* Preserve unreadable recovery data. */ }
         if (flow.validRecovery(saved, identity)) {
           state.drafts = saved.drafts; state.source = saved.source; sourceInput.value = saved.source;
+          const pendingIds = new Set(saved.rows.map(row => row.importId));
+          for (const draft of state.drafts) draft.selected = pendingIds.has(draft.importId);
           switchMode(true);
           state.pendingSave = { rows: saved.rows, userId: identity, uncertain: true };
           byId('quickOrderResults').hidden = false;

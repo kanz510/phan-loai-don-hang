@@ -191,3 +191,26 @@ test('invented data, unknown fields, duplicate product anchors and unbounded ext
  assert.throws(()=>validateImportOutput({...output([base]),schemaVersion:3},[{id:'a',sourceText:base.sourceText}]));
  blocked(draft('Lan lấy Son 340k (ghi chú chưa đóng',[item('Son',{lineTotalText:'340k'})]));
 });
+
+test('a complete source span cannot stand in for omitted products or an unpriced accessory',()=>{
+ const product='Son Dior 009 unbox';
+ const base='Yen Trang IG\n- '+product;
+ const options={name:'Yen Trang IG'};
+ const priced=base+' + túi 380k';
+ const full=parse(draft(priced,[item(product+' + túi',{lineTotalText:'380k'})],options));
+ assert.equal(full.amountVnd,380000);
+ assert.equal(full.item,product+' + túi');
+ const omitted=blocked(draft(priced,[item(product,{lineTotalText:'380k'})],options));
+ assert.ok(omitted.issues.some(i=>i.code==='unparsed_text'));
+ const unpriced=base+' 340k + túi';
+ const partial=blocked(draft(unpriced,[item([product,'túi'],{lineTotalText:'340k'})],options));
+ assert.ok(partial.issues.some(i=>i.code==='ambiguous_price_scope'));
+ const stated=parse(draft(unpriced+'\nTổng 380k',[item(product,{lineTotalText:'340k'}),item('túi')],{...options,totalText:'Tổng 380k'}));
+ assert.equal(stated.amountVnd,380000);
+ const second=blocked(draft('Lan\n- Son Dior 009 340k\n- Túi hãng',[item('Son Dior 009',{lineTotalText:'340k'})]));
+ assert.ok(second.issues.some(i=>i.code==='unparsed_text'));
+ const pair='Lan\n- Son Dior 029 unbox + túi hãng 380k\n- Son Dior 009 fullbox 550k\n(SHIP COD - ĐÃ ĐẶT HÀNG)';
+ const first=item('Son Dior 029 unbox + túi hãng',{lineTotalText:'380k'});
+ assert.equal(parse(draft(pair,[first,item('Son Dior 009 fullbox',{lineTotalText:'550k'})])).amountVnd,930000);
+ assert.ok(blocked(draft(pair,[first])).issues.some(i=>i.code==='unaccounted_money'));
+});
