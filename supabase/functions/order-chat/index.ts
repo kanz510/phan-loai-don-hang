@@ -452,17 +452,18 @@ function importV2Draft(raw){
  if(amountVnd===null)for(const evidence of Object.values(roles))if(evidence&&!evidence.invalid&&!noteParts.some(value=>importFold(value).includes(importFold(evidence.excerpt))))noteParts.push(evidence.excerpt);
  const vnd=value=>new Intl.NumberFormat('vi-VN').format(value)+'đ';
  const calculated=amountVnd!==null&&(items.length>1||items.some(value=>value.count>1)||deposit!==null||shipping||discount||balance!==null);
+ let calculation='';
  if(calculated){
   issue('calculated_total','Thành tiền được tính từ các phần đã đọc. Hãy đối chiếu sản phẩm, số lượng, cọc và phí.');
-  if(completeItems){const terms=items.map(value=>`${value.label}: ${value.count>1?value.count+' × '+vnd(value.unit.amount)+' = ':''}${vnd(value.amount)}`);if(shipping)terms.push('Phí ship: '+vnd(shipping));if(discount)terms.push('Giảm giá: −'+vnd(discount));noteParts.push(terms.join(' + ')+'; Tổng đơn: '+vnd(amountVnd));}
-  else noteParts.push('Tổng đơn: '+vnd(amountVnd));
+  if(completeItems){const terms=items.map(value=>`${value.label}: ${value.count>1?value.count+' × '+vnd(value.unit.amount)+' = ':''}${vnd(value.amount)}`);if(shipping)terms.push('Phí ship: '+vnd(shipping));if(discount)terms.push('Giảm giá: −'+vnd(discount));calculation=terms.join(' + ')+'; Tổng đơn: '+vnd(amountVnd);}
+  else calculation='Tổng đơn: '+vnd(amountVnd);
   if(deposit!==null)noteParts.push('Đã cọc: '+vnd(deposit),'Còn phải thu: '+vnd(amountVnd-deposit));
   else if(balance!==null)noteParts.push('Còn phải thu: '+vnd(balance));
  }
  const note=[...new Map(noteParts.map(part=>[importFold(part),part])).values()].join('\n');if(note.length>2000)throw new HttpError(502,'Ghi chú sau khi tách quá dài. Hãy chia nhỏ đoạn đơn.');
  const statusText=source+' '+annotations.notes.filter(part=>!/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(importFold(part))).join(' ');
  const pay=deposit!==null&&/\bcod\b/.test(importFold(statusText))?'COD':importStatus(raw.pay,statusText,'pay');
- return {sourceText:raw.sourceText,name,item,amountVnd,candidateAmountVnd:amountVnd,priceBasis:amountVnd!==null?'total':items.some(value=>value.unit&&!value.unit.invalid)?'unit':'missing',pay,del:importStatus(raw.del,statusText,'del'),note,issues};
+ return {sourceText:raw.sourceText,name,item,amountVnd,candidateAmountVnd:amountVnd,priceBasis:amountVnd!==null?'total':items.some(value=>value.unit&&!value.unit.invalid)?'unit':'missing',pay,del:importStatus(raw.del,statusText,'del'),note,calculation,issues};
 }
 export function validateImportOutput(output,segments){
  if(!Object.hasOwn(output||{},'schemaVersion'))return validateLegacyImportOutput(output,segments);

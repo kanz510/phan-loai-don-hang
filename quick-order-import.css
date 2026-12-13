@@ -67,6 +67,7 @@
 .qo-field:nth-of-type(5),.qo-field:nth-of-type(6){min-width:0}
 .qo-source>summary{font-size:13px;color:#80614e;cursor:pointer;min-height:25px;line-height:1.6}
 .qo-source{padding:12px 15px 0}
+.qo-calculation{margin:10px 15px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
 .qo-view .qo-review-select{width:100%;margin:0 0 14px;border:1px solid #ddb586;background:#fff6e8;color:#7d4f22;font-size:14px}
 .needs-review .qo-source>summary{font-weight:700;color:#893d2d}
 .needs-review .qo-source pre{font-size:14px;background:#fff7f3;border-color:#edc0b2;color:#713b2e}

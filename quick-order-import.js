@@ -41,7 +41,7 @@
       if (missing.length) issues.push({ code: 'unparsed_text', message: 'Hàng mua có thể thiếu ' + missing.join(', ') + '. Hãy đối chiếu nội dung gốc.' });
     }
     if (!fieldsOnly && Number.isSafeInteger(draft.originalAmountVnd) && draft.amountVnd !== draft.originalAmountVnd) {
-      issues.push({ code: 'amount_edited', message: 'Thành tiền đã quét là ' + money(draft.originalAmountVnd) + '. Hãy kiểm tra số mới và phép tính trong ghi chú.' });
+      issues.push({ code: 'amount_edited', message: 'Thành tiền đã quét là ' + money(draft.originalAmountVnd) + '. Hãy kiểm tra số mới và phép tính.' });
     }
     if (!Number.isSafeInteger(draft.commissionVnd) || draft.commissionVnd < 0 || draft.commissionVnd > 9000000000000) {
       issues.push({ code: 'invalid_commission', message: 'Hoa hồng cần là số tiền hợp lệ, từ 0 trở lên.' });
@@ -246,10 +246,14 @@
     const detail = element('div', 'qo-detail'); detail.id = 'qo-detail-' + draft.id; card.append(detail);
     if (!state.expanded.has(draft.id)) state.expanded.set(draft.id, !draft.saved && !!issuesFor(draft).length);
     const problems = element('ul', 'qo-issues'); problems.dataset.qoIssues = ''; detail.append(problems);
+    const calculation = element('p', 'qo-calculation qo-subtle', draft.calculation);
+    calculation.setAttribute('aria-label', 'Phép tính từ nội dung gốc');
+    calculation.hidden = !draft.calculation || !!draft.saved;
+    detail.append(calculation);
     const source = element('details', 'qo-source'); source.append(element('summary', '', 'Xem nội dung gốc'), element('pre', '', draft.sourceText)); detail.append(source);
     const fields = element('fieldset', 'qo-fields'); fields.disabled = !!draft.saved;
     fields.append(draftField(draft, 'name', 'Tên khách'), draftField(draft, 'item', 'Hàng mua'),
-      draftField(draft, 'amountVnd', 'Thành tiền (k)'), draftField(draft, 'commissionVnd', 'Hoa hồng (k)'),
+      draftField(draft, 'amountVnd', 'Thành tiền'), draftField(draft, 'commissionVnd', 'Hoa hồng'),
       draftField(draft, 'pay', 'Thanh toán', 'text', payments), draftField(draft, 'del', 'Giao hàng', 'text', deliveries),
       draftField(draft, 'note', 'Ghi chú'));
     detail.append(fields);

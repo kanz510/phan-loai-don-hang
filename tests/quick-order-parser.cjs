@@ -409,7 +409,8 @@ test('inline priced bundles sum exactly without splitting shared-price accessori
     assert.equal(row.pay, 'COD');
     assert.equal(row.del, 'Chưa giao');
     assert.deepEqual(codes(row), ['calculated_total']);
-    assert.match(row.note, /Tổng đơn:/);
+    assert.match(row.calculation, /Tổng đơn:/);
+    assert.doesNotMatch(row.note, /Tổng đơn:/);
   }
   const singleBundle = one('Lan\t- Son YSL 11 - túi 730K (SHIP COD - ĐÃ ĐẶT HÀNG)');
   assert.equal(singleBundle.amountVnd, 730000);
@@ -493,7 +494,8 @@ test('a standalone customer owns every priced line, with or without list markers
     assert.equal(row.amountVnd, 930000);
     assert.equal(row.sourceText, source);
     assert.deepEqual(codes(row), ['calculated_total']);
-    assert.match(row.note, /380\.000.*550\.000.*930\.000/);
+    assert.match(row.calculation, /380\.000.*550\.000.*930\.000/);
+    assert.equal(row.note, '');
   }
 });
 

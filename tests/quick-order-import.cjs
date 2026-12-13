@@ -295,7 +295,7 @@ test('V4 collapses valid cards and learns only explicitly approved whole-product
   next.paste('Hoa\tDior 029 ub 350k'); await flush();
   assert.equal(next.document.querySelector('[data-qo-field="item"]').value, 'Dior 029 ub');
 });
-test('V4 shows arithmetic in notes and opens warning cards by default', async () => {
+test('V4 shows arithmetic separately and keeps payment details in notes', async () => {
   const app = boot();
   app.paste('Ngọc lấy Dior 029 và 009 mỗi cây 340k, thêm túi 50k, cọc 200k, mai ship COD'); await flush();
   assert.equal(app.calls.ai.length, 0);
@@ -353,6 +353,7 @@ test('the two source bundles reach one batch intact, including a nonzero commiss
   assert.equal(app.calls.confirms.length, 1);
   assert.match(app.calls.confirms[0], /2\/2 đơn\nTổng tiền đơn 1\.310\.000.*\nTổng hoa hồng 15\.000/);
   assert.match(app.calls.confirms[0], /Giữ hoa hồng 0.*1 đơn/);
+  assert.equal(app.calls.saves[0][0].note, '');
   assert.deepEqual(app.calls.saves[0].map(r => [r.name, r.item, r.price, r.commission]), [
     ['Thu Kiều', 'Son Dior 029 unbox + túi hãng + Son Dior 009 fullbox', 930, 15000],
     ['Yen Trang IG', 'Son Dior 009 unbox + túi', 380, 0]

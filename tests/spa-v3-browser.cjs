@@ -70,8 +70,10 @@ const mock='window.createOrdersCloud=()=>{let rows='+JSON.stringify(fixture)+';l
    top: field.getBoundingClientRect().top,
    label: field.labels[0].textContent
  })));
- assert.deepEqual(moneyFields.map(field=>field.label),['Thành tiền (k)','Hoa hồng (k)']);
+ assert.deepEqual(moneyFields.map(field=>field.label),['Thành tiền','Hoa hồng']);
  assert.equal(moneyFields[0].top,moneyFields[1].top);
+ assert.match(await quickCards.first().locator('.qo-calculation').innerText(),/380\.000.*550\.000.*930\.000/);
+ assert.equal(await quickCards.first().locator('[data-qo-field="note"]').inputValue(),'');
  assert.equal(await quickCards.last().locator('.qo-source pre').isVisible(),true);
  assert.equal(await quickCards.last().locator('[data-qo-select]').isChecked(),false);
  await quickCards.first().locator('[data-qo-field="commissionVnd"]').fill('15');

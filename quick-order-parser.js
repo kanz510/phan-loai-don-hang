@@ -502,16 +502,17 @@
     const total=Number(totalBig),remaining=total-(deposit??0);
     if (remaining<0||(stated!==null&&stated!==total)||(statedCOD!==null&&statedCOD!==remaining)) return null;
     const fmt=v=>new Intl.NumberFormat('vi-VN').format(v)+'đ';
-    const note=annotations.notes.concat([rows.map(row=>row.item+': '+fmt(row.amount)).join(' + ')+' = '+fmt(Number(subtotal))]);
+    const note=[...annotations.notes];
+    const calculation=[rows.map(row=>row.item+': '+fmt(row.amount)).join(' + ')+' = '+fmt(Number(subtotal))];
     if (discount!==null) note.push('Giảm giá: '+fmt(discount));
     if (shipping!==null) note.push('Phí ship: '+fmt(shipping));
-    if (discount!==null||shipping!==null) note.push('Tổng đơn: '+fmt(total));
+    if (discount!==null||shipping!==null) calculation.push('Tổng đơn: '+fmt(total));
     if (deposit!==null) note.push('Đã cọc: '+fmt(deposit),'Còn phải thu: '+fmt(remaining));
     note.push(...statusesText);
     const statuses=getStatuses(statusesText.concat(annotations.notes.filter(n=>!/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(fold(n)))).join(' '));
     const draft={id:'quick-draft-'+(index+1),sourceText:source,name:natural.name,item:rows.map(row=>row.item).join(' + '),
-      amountVnd:total,candidateAmountVnd:total,priceBasis:'total',pay:statuses.pay,del:statuses.del,note:note.join('\n'),
-      issues:[issue('calculated_total','Thành tiền được tính từ các giá ghi rõ. Kiểm tra phép tính trong ghi chú trước khi thêm.'),...statuses.issues]};
+      amountVnd:total,candidateAmountVnd:total,priceBasis:'total',pay:statuses.pay,del:statuses.del,note:note.join('\n'),calculation:calculation.join('\n'),
+      issues:[issue('calculated_total','Thành tiền được tính từ các giá ghi rõ. Kiểm tra phép tính trước khi thêm.'),...statuses.issues]};
     draft.issues=validateDraft(draft);
     return draft;
   }
@@ -569,7 +570,7 @@
       fields.issues.push(issue('ambiguous_price_scope', 'Có nhiều sản phẩm nhưng chưa rõ giá mỗi sản phẩm hay thành tiền cả đơn. Hãy kiểm tra trước khi thêm.'));
     }
     const originalNote = extractParenthetical(fields.note).text;
-    const noteParts = annotations.notes.concat(originalNote && !/^(?:ghi chú|note)\s*[:：]\s*$/iu.test(originalNote) ? [originalNote] : [], trailing.notes, inline ? [inline.note] : []);
+    const noteParts = annotations.notes.concat(originalNote && !/^(?:ghi chú|note)\s*[:：]\s*$/iu.test(originalNote) ? [originalNote] : [], trailing.notes);
     const draft = {
       id: 'quick-draft-' + (index + 1), sourceText,
       name: customer.text.replace(/^\d+[.)]\s+/, ''),
@@ -577,6 +578,7 @@
       amountVnd: (inline || allMoney.length === 1) && !missingUnit && basis === 'total' && !customerMoney.length && sourceMoney.length <= accountedMoney ? candidate : null,
       candidateAmountVnd: candidate, priceBasis: basis,
       pay: statuses.pay, del: statuses.del, note: noteParts.join('\n'),
+      calculation: inline?.note || '',
       issues: (fields.issues || []).concat(statuses.issues, trailing.issues)
     };
     if (annotations.unbalanced) draft.issues.push(issue('unmatched_parentheses', 'Có dấu ngoặc chưa khép đúng; nội dung được giữ nguyên. Hãy kiểm tra tên, sản phẩm và ghi chú.'));
@@ -714,11 +716,12 @@
     }
     if (balance !== undefined && deposit === undefined) issues.push(issue('balance_review', 'Khoản cần thu được giữ riêng trong ghi chú. Hãy đối chiếu với tổng đơn.'));
     const noteParts = [...annotations.notes, extractParenthetical(fields.note).text, ...products.flatMap(product => product.notes)].map(clean).filter(Boolean);
+    let calculation = '';
     if (validSum && (items.length > 1 || shipping || discount)) {
       const fmt = v => new Intl.NumberFormat('vi-VN').format(v) + 'đ';
       const terms = items.map(product => fmt(product.amount));
       if (shipping) terms.push(fmt(shipping) + ' phí ship');
-      noteParts.push(terms.join(' + ') + (discount ? ' − ' + fmt(discount) : '') + ' = ' + fmt(sum));
+      calculation = terms.join(' + ') + (discount ? ' − ' + fmt(discount) : '') + ' = ' + fmt(sum);
     }
     if (deposit !== undefined && amountVnd !== null) noteParts.push('Còn phải thu: ' + new Intl.NumberFormat('vi-VN').format(amountVnd - deposit) + 'đ');
     const statusNotes = noteParts.filter(note => !/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(fold(note)));
@@ -729,7 +732,7 @@
       id: 'quick-draft-' + (index + 1), sourceText,
       name: customer.text.replace(/^\d+[.)]\s+/, ''), item, amountVnd, candidateAmountVnd,
       priceBasis: amountVnd === null ? 'missing' : 'total',
-      pay: statuses.pay, del: statuses.del, note: noteParts.join('\n'), issues
+      pay: statuses.pay, del: statuses.del, note: noteParts.join('\n'), calculation, issues
     };
     if (customer.unbalanced) draft.issues.push(issue('unmatched_parentheses', 'Có dấu ngoặc chưa khép đúng trong tên khách.'));
     draft.issues = validateDraft(draft);

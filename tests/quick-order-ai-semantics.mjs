@@ -28,7 +28,7 @@ test('source evidence computes shared variants, accessory, deposit and balance',
 test('explicit quantity multiplies only independently grounded unit price',()=>{
  const source='Lan lấy 2 cây Dior 029 giá 340k/cây, thêm túi 50k, cọc 200k, mai ship COD.';
  const result=parse(draft(source,[item('Dior 029',{quantityText:'2 cây',unitPriceText:'340k/cây'}),item('túi',{lineTotalText:'50k'})],{depositText:'cọc 200k',pay:'COD'}));
- assert.equal(result.amountVnd,730000);assert.match(result.note,/2 × 340\.000đ = 680\.000đ/);assert.match(result.note,/Còn phải thu: 530\.000đ/);
+ assert.equal(result.amountVnd,730000);assert.match(result.calculation,/2 × 340\.000đ = 680\.000đ/);assert.doesNotMatch(result.note,/680\.000đ|Tổng đơn:/);assert.match(result.note,/Còn phải thu: 530\.000đ/);
  const wordSource='Lan lấy hai chai kem giá mỗi chai 125,5k.';
  assert.equal(parse(draft(wordSource,[item('kem',{quantityText:'hai chai',unitPriceText:'mỗi chai 125,5k'})])).amountVnd,251000);
 });

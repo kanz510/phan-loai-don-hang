@@ -58,6 +58,7 @@
       amountVnd: draft.amountVnd, candidateAmountVnd: draft.candidateAmountVnd ?? draft.amountVnd,
       priceBasis: draft.priceBasis,
       pay: draft.pay, del: draft.del, note: draft.note.trim(), sourceText: draft.sourceText,
+      calculation: typeof draft.calculation === 'string' && draft.calculation.length <= 20000 ? draft.calculation : '',
       issues,
       aiAssisted: true
     };
