@@ -265,3 +265,41 @@ test('pending recovery is account scoped and rejects changed payloads or reused 
   const invalidUnselected = { ...drafts[1], name: 'x'.repeat(201), amountVnd: null, commissionVnd: null };
   assert.equal(flow.validRecovery({ ...recovery, drafts: [drafts[0], invalidUnselected], rows: [rows[0]] }, 'owner'), true);
 });
+
+test('local multiline sums are not sent to AI and repeated products are checked per draft and occurrence', () => {
+  const pair = 'Thu Kiều\n- Son Dior 029 unbox + túi hãng 380k\n- Son Dior 009 fullbox 550k';
+  const drafts = local(pair + '\n' + pair.replace('Thu Kiều', 'Mai'));
+  assert.equal(drafts.length, 2);
+  assert.equal(flow.aiCandidates(drafts).segments.length, 0);
+  assert.deepEqual(flow.missingProducts('Son + Kem + Son', 'Son + Kem'), ['Son']);
+  assert.deepEqual(flow.missingProducts(drafts[0].item, 'Son Dior 029 unbox + Son Dior 009 fullbox'), ['túi hãng']);
+  assert.deepEqual(flow.missingProducts(drafts[0].item, drafts[1].item), []);
+});
+
+test('even an AI echo of the whole source cannot drop a bundle component or validate a conflicting total', () => {
+  for (const [source, item, amountVnd] of [
+    ['Lan\n- Son 340k + túi', 'Son', 340000],
+    ['Lan\n- Son 340k + túi', 'Son + túi', 340000],
+    ['Lan\n- Son 380k\n- Kem 550k\nTổng 380k', 'Son + Kem', 380000],
+    ['Lan\n- Son 380k\n- Kem chưa rõ giá', 'Son', 380000]
+  ]) {
+    const drafts = local(source);
+    const { segments } = flow.aiCandidates(drafts);
+    assert.equal(segments.length, 1);
+    const merged = flow.mergeAI(drafts, segments, resultFor(drafts[0], { name: 'Lan', item, amountVnd }));
+    assert.equal(merged.drafts[0], drafts[0]);
+    assert.deepEqual(merged.unresolvedIds, [drafts[0].id]);
+    assert.equal(merged.drafts[0].amountVnd, null);
+    assert.throws(() => flow.snapshotRows(merged.drafts), /thành tiền/);
+  }
+});
+
+test('the AI limit and uncovered source spans identify the exact original drafts', () => {
+  const drafts = local(Array.from({length:23}, (_,i) => 'Người ' + i + '\tChưa có giá').join('\n'));
+  const { segments, skippedIds } = flow.aiCandidates(drafts);
+  assert.equal(segments.length, 20);
+  assert.deepEqual(skippedIds, drafts.slice(20).map(d=>d.id));
+  const merged = flow.mergeAI(drafts, segments, {segments: segments.map(s => ({id:s.id, drafts:[], remainingText:s.sourceText}))});
+  assert.deepEqual(merged.unresolvedIds, drafts.slice(0,20).map(d=>d.id));
+  assert.deepEqual(merged.drafts, drafts);
+});

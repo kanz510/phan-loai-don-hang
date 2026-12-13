@@ -6,11 +6,21 @@ Mở **Thêm đơn → Thêm Đơn Nhanh**, dán danh sách rồi bấm **Quét 
 
 - Bỏ dấu gạch đầu dòng trước tên sản phẩm; giữ dấu gạch bên trong tên.
 - Đưa nội dung trong ngoặc của tên khách, sản phẩm và trạng thái vào Ghi chú.
-- Không có trường số lượng và không tự nhân đơn giá. Ô thành tiền dùng **nghìn đồng** như biểu mẫu hiện có: `340` tương ứng `340.000 ₫`.
+- Ô thành tiền và hoa hồng dùng **nghìn đồng**. Nhập `340` và `15` tương ứng với `340.000 ₫` và `15.000 ₫`.
 - Tối đa 100 đơn / 20.000 ký tự mỗi lượt. Các đơn cùng tên khách vẫn riêng biệt; đơn có vẻ trùng được đánh dấu để đối chiếu.
 - Bộ quét xử lý tại trình duyệt trước. Mẫu 5 đơn đã duyệt được đọc hoàn toàn tại trình duyệt, tổng `2.045.000 ₫`.
 - Em Kem tự hỗ trợ tối đa 20 đoạn chưa đọc được trong một lượt quét. Không có nút AI riêng. Bản nháp do AI tách phải được đối chiếu trước khi chọn.
-- Giá thiếu, không rõ đơn vị hoặc giá mỗi sản phẩm cần được bổ sung thành tiền. AI không được tự suy ra hay nhân số lượng.
+- Giá thiếu, không rõ đơn vị hoặc không xác định được số lượng cần được bổ sung thành tiền.
+
+### Đối chiếu và chọn đơn
+
+Tên khách có thể đứng riêng một dòng. Mỗi món có giá riêng nên đặt trên một dòng, có thể bắt đầu bằng dấu gạch ngang. Khi đổi khách, đặt tên mới trên một dòng riêng. Dùng dòng trống giữa các khách nếu tên dễ nhầm với sản phẩm.
+
+- Hai dòng giá 380k và 550k cho tổng 930k. Tổng ghi sẵn khác phép tính sẽ để trống thành tiền.
+- “Son + túi 380k” đã có giá cả bộ. Với “Son 340k + túi”, hãy nhập thành tiền hoặc bổ sung dòng “Tổng 380k” nếu đó là tổng đúng.
+- Phí ship và giảm giá ghi rõ trên các dòng riêng được cộng và trừ một lần. Tiền cọc và thu COD được giữ riêng. Các đoạn không rõ vai trò tiền, AI chưa xử lý được hoặc vượt 20 đoạn vẫn hiện cùng nguồn để đối chiếu.
+- **Chọn đơn hợp lệ** chỉ chọn các đơn đủ thông tin và phép cộng rõ ràng. **Chọn thêm … đơn có cảnh báo** cho phép chủ động chọn cả nhóm đủ trường. Đoạn chưa xử lý cần được kiểm tra và chọn thủ công. Đơn thiếu thành tiền vẫn bị khóa.
+- Chỉ có **một lần xác nhận cho cả lô**. Kiểm tra số đã chọn, chưa chọn, cần xem lại, tổng tiền và tổng hoa hồng trước khi bấm OK. Hoa hồng mặc định là 0. Hộp xác nhận cho biết bao nhiêu đơn sẽ giữ mức 0. Lưu một phần vẫn giữ các bản nháp còn lại trên màn hình.
 
 ## Máy chủ
 

@@ -13,8 +13,8 @@ sản phẩm, các trích đoạn và mọi số tiền với nguồn, rồi tí
 
 - `2 cây Dior 029 giá 340k/cây, thêm túi 50k, cọc 200k` có tổng đơn
   **730.000đ**, cọc **200.000đ**, còn thu **530.000đ**.
-- Số lưu trong trường giá là tổng đơn **trước khi trừ cọc**. Phép tính, tiền cọc
-  và số còn thu nằm trong ghi chú. Không thêm trường số lượng trên giao diện.
+- Số lưu trong trường giá là tổng đơn **trước khi trừ cọc**. Tiền cọc
+  và số còn thu nằm trong ghi chú. Phép tính hiện riêng trên bản nháp.
 - `2 cây Dior 029 giá 340k` chưa rõ giá mỗi cây hay cả hai: giữ giá trống để sửa.
 - Tổng ghi sẵn mâu thuẫn với phép tính, tiền cọc lớn hơn tổng, tiền không rõ vai
   trò hoặc số lượng không có bằng chứng đều không trở thành một đơn sẵn sàng lưu.

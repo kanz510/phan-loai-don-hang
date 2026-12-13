@@ -329,6 +329,25 @@ function importQuantityNote(source,item,name){
  const excerpt=importClean(source.slice(start,end));
  return excerpt&&!importFold(item.label).includes(importFold(excerpt))?excerpt:'';
 }
+// Echoing the full source does not demonstrate coverage of the products.
+// Check separate lines and "+" components against actual product positions.
+function importProductCoverage(source,spans,hasTotal){
+ const separators=[...source.matchAll(/\n|\+|(?:^|[ \t])[-–—•●]+[ \t]+/gu)];
+ let previous='',missing=false,unpriced=false;
+ for(let i=0;i<separators.length;i++){
+  const marker=separators[i],start=marker.index+marker[0].length,end=separators[i+1]?.index??source.length;
+  const part=source.slice(start,end).trim().replace(/^[-–—•●]+\s+/u,'');
+  const label=importFold(part);
+  if(i===0)previous=source.slice(0,marker.index);
+  const operational=/^(?:tong|thanh tien|ca don|gia|don gia|so luong|sl|ghi chu|note|dia chi|sdt|coc|ship|phi|giam|bot|con|thu|cod|ck|da|chua|khong|mai|ngay mai|thanh toan)\b/.test(label);
+  if(!operational&&/[\p{L}]/u.test(part)){
+   if(!spans.some(span=>span.start<end&&span.end>start))missing=true;
+   if(!hasTotal&&marker[0]==='+'&&importMoneyTokens(previous).length&&!importMoneyTokens(part).length)unpriced=true;
+  }
+  previous=part;
+ }
+ return {missing,unpriced};
+}
 function importV2Draft(raw){
  const stringKeys=IMPORT_V2_DRAFT_KEYS.filter(key=>key!=='items');
  if(!importKeys(raw,IMPORT_V2_DRAFT_KEYS)||stringKeys.some(key=>typeof raw[key]!=='string')||!PAYMENT.includes(raw.pay)||!DELIVERY.includes(raw.del)||raw.sourceText.length>IMPORT_LIMITS.characters||raw.name.length>200||raw.note.length>2000||!Array.isArray(raw.items)||raw.items.length>50||['totalText','depositText','shippingText','discountText','balanceText'].some(key=>raw[key].length>500))throw new HttpError(502,'AI trả về thông tin đơn không hợp lệ.');
@@ -343,7 +362,7 @@ function importV2Draft(raw){
   // negation ("thu COD ..." inside "không thu COD ...").
   if(parsed.text&&!noteParts.some(value=>importFold(value).includes(importFold(parsed.text))))noteParts.push(parsed.text);
  }
- const anchors=new Set(),used=new Map();let uncertain=false;
+ const anchors=new Set(),used=new Map(),productSpans=[];let uncertain=false;
  const ambiguous=message=>{uncertain=true;issue('ambiguous_calculation',message);};
  const items=raw.items.map(rawItem=>{
   if(!importKeys(rawItem,IMPORT_V2_ITEM_KEYS)||!Array.isArray(rawItem.parts)||!rawItem.parts.length||rawItem.parts.length>8||rawItem.parts.some(part=>typeof part!=='string'||!part.trim()||part.length>400)||['quantityText','unitPriceText','lineTotalText'].some(key=>typeof rawItem[key]!=='string'||rawItem[key].length>500))throw new HttpError(502,'AI trả về sản phẩm không hợp lệ.');
@@ -353,7 +372,7 @@ function importV2Draft(raw){
    let start=source.indexOf(part,cursor);
    if(i===parts.length-1)while(start>=0&&anchors.has(start))start=source.indexOf(part,start+1);
    if(start<0)throw new HttpError(502,'AI chưa đối chiếu được sản phẩm trong nội dung gốc.');
-   cursor=start+part.length;last=start;
+   cursor=start+part.length;last=start;productSpans.push({start,end:cursor});
   }
   anchors.add(last);const label=parts.join(' ');if(label.length>1000)throw new HttpError(502,'Tên sản phẩm quá dài.');
   const quantity=importQuantity(source,rawItem.quantityText,last),unit=importMoneyEvidence(source,rawItem.unitPriceText,'unit',cursor,used),line=importMoneyEvidence(source,rawItem.lineTotalText,'line',cursor,used);
@@ -405,6 +424,9 @@ function importV2Draft(raw){
  if(/\b(?:chua (?:co|biet|bao|chot) gia|gia chua|doi gia|cho bao gia)\b/.test(importFold(source)))ambiguous('Có sản phẩm chưa được chốt giá. Hãy bổ sung thành tiền cả đơn.');
  const roleAmount=role=>roles[role]&&!roles[role].invalid?roles[role].amount:null;
  const total=roleAmount('total'),deposit=roleAmount('deposit'),shipping=roleAmount('shipping')??0,discount=roleAmount('discount')??0,balance=roleAmount('balance');
+ const coverage=importProductCoverage(source,productSpans,total!==null);
+ if(coverage.missing){uncertain=true;issue('unparsed_text','Còn dòng sản phẩm hoặc món thêm chưa có trong hàng mua. Hãy đối chiếu nội dung gốc.');}
+ if(coverage.unpriced){uncertain=true;issue('ambiguous_price_scope','Có món thêm sau số tiền nhưng chưa rõ giá cả đơn.');}
  const completeItems=items.length>0&&items.every(item=>importValidAmount(item.amount));
  const sum=completeItems?items.reduce((value,item)=>value+BigInt(item.amount),0n)+BigInt(shipping)-BigInt(discount):null;
  let amountVnd=total;
@@ -430,17 +452,18 @@ function importV2Draft(raw){
  if(amountVnd===null)for(const evidence of Object.values(roles))if(evidence&&!evidence.invalid&&!noteParts.some(value=>importFold(value).includes(importFold(evidence.excerpt))))noteParts.push(evidence.excerpt);
  const vnd=value=>new Intl.NumberFormat('vi-VN').format(value)+'đ';
  const calculated=amountVnd!==null&&(items.length>1||items.some(value=>value.count>1)||deposit!==null||shipping||discount||balance!==null);
+ let calculation='';
  if(calculated){
   issue('calculated_total','Thành tiền được tính từ các phần đã đọc. Hãy đối chiếu sản phẩm, số lượng, cọc và phí.');
-  if(completeItems){const terms=items.map(value=>`${value.label}: ${value.count>1?value.count+' × '+vnd(value.unit.amount)+' = ':''}${vnd(value.amount)}`);if(shipping)terms.push('Phí ship: '+vnd(shipping));if(discount)terms.push('Giảm giá: −'+vnd(discount));noteParts.push(terms.join(' + ')+'; Tổng đơn: '+vnd(amountVnd));}
-  else noteParts.push('Tổng đơn: '+vnd(amountVnd));
+  if(completeItems){const terms=items.map(value=>`${value.label}: ${value.count>1?value.count+' × '+vnd(value.unit.amount)+' = ':''}${vnd(value.amount)}`);if(shipping)terms.push('Phí ship: '+vnd(shipping));if(discount)terms.push('Giảm giá: −'+vnd(discount));calculation=terms.join(' + ')+'; Tổng đơn: '+vnd(amountVnd);}
+  else calculation='Tổng đơn: '+vnd(amountVnd);
   if(deposit!==null)noteParts.push('Đã cọc: '+vnd(deposit),'Còn phải thu: '+vnd(amountVnd-deposit));
   else if(balance!==null)noteParts.push('Còn phải thu: '+vnd(balance));
  }
  const note=[...new Map(noteParts.map(part=>[importFold(part),part])).values()].join('\n');if(note.length>2000)throw new HttpError(502,'Ghi chú sau khi tách quá dài. Hãy chia nhỏ đoạn đơn.');
  const statusText=source+' '+annotations.notes.filter(part=>!/^(?:thread|threads|fb|facebook|ig|instagram)\b/.test(importFold(part))).join(' ');
  const pay=deposit!==null&&/\bcod\b/.test(importFold(statusText))?'COD':importStatus(raw.pay,statusText,'pay');
- return {sourceText:raw.sourceText,name,item,amountVnd,candidateAmountVnd:amountVnd,priceBasis:amountVnd!==null?'total':items.some(value=>value.unit&&!value.unit.invalid)?'unit':'missing',pay,del:importStatus(raw.del,statusText,'del'),note,issues};
+ return {sourceText:raw.sourceText,name,item,amountVnd,candidateAmountVnd:amountVnd,priceBasis:amountVnd!==null?'total':items.some(value=>value.unit&&!value.unit.invalid)?'unit':'missing',pay,del:importStatus(raw.del,statusText,'del'),note,calculation,issues};
 }
 export function validateImportOutput(output,segments){
  if(!Object.hasOwn(output||{},'schemaVersion'))return validateLegacyImportOutput(output,segments);

@@ -11,7 +11,7 @@ const flow = require('../quick-order-flow.js');
 const source = fs.readFileSync(path.join(__dirname, '../quick-order-import.js'), 'utf8');
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); await new Promise(resolve => setImmediate(resolve)); };
 
-function boot({ storage = new Map(), aliasStorage = new Map(), fetchAI, importRows, demo = false } = {}) {
+function boot({ storage = new Map(), aliasStorage = new Map(), fetchAI, importRows, parse = parser.parse, demo = false } = {}) {
   const { window, document } = parseHTML('<!doctype html><html><body><section id="editor"><h3 id="formTitle">Thêm đơn mới</h3><span id="formMode">Đơn mới</span><p id="dialogNotice"></p><form id="orderForm"></form></section></body></html>');
   // Linkedom has no visual layout and its select.value setter is browser-only.
   window.HTMLElement.prototype.scrollIntoView = function () {};
@@ -38,7 +38,7 @@ function boot({ storage = new Map(), aliasStorage = new Map(), fetchAI, importRo
     importOrders: async rows => { calls.saves.push(JSON.parse(JSON.stringify(rows))); return importRows ? importRows(rows, calls.saves.length) : rows.map((row, index) => ({ ...row, id: index + 1 })); }
   };
   ctx.setBusy = value => { ctx.busy = value; };
-  window.QuickOrderParser = parser; window.QuickOrderFlow = flow;
+  window.QuickOrderParser = { ...parser, parse }; window.QuickOrderFlow = flow;
   if (demo) { ctx.cloud.isDemo = true; window.QuickOrderDemo = { isDemo: true, importOrders: async rows => { calls.saves.push(rows); return rows; } }; }
   vm.createContext(ctx); vm.runInContext(source, ctx, { filename: 'quick-order-import.js' });
   const byId = id => document.getElementById(id);
@@ -53,6 +53,12 @@ function aiResponse(request) {
     sourceText: segment.sourceText, name: 'Hoa', item: 'kem', amountVnd: 225000, candidateAmountVnd: 225000,
     priceBasis: 'total', pay: 'Chưa rõ', del: 'Chưa rõ', note: '', issues: [{ code: 'ai_review', message: 'Review' }]
   }] })) }) };
+}
+
+function choose(app, card, checked = true) {
+  const input = card.querySelector('[data-qo-select]');
+  input.checked = checked;
+  input.dispatchEvent(new app.window.Event('change', { bubbles: true }));
 }
 
 test('approved sample stays local, removes product markers/parentheses and saves all five real rows once', async () => {
@@ -87,10 +93,18 @@ test('automatic AI receives only the failed paragraph and is confirmed once with
   assert.equal(app.document.querySelectorAll('.qo-card').length, 2);
   assert.equal(app.document.querySelectorAll('[data-qo-review]').length, 0);
   assert.equal(app.calls.confirms.length, 0);
-  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 2 đơn');
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1/2 đơn');
+  const ai = app.document.querySelectorAll('.qo-card')[1];
+  assert.ok(ai.querySelector('.qo-source').hasAttribute('open'));
+  assert.equal(ai.querySelector('[data-qo-select]').checked, false);
+  app.click('quickOrderSelect'); app.click('quickOrderSelect');
+  assert.equal(ai.querySelector('[data-qo-select]').checked, false);
+  app.click('quickOrderSelectReview');
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 2/2 đơn');
   app.click('quickOrderSave'); await flush();
   assert.equal(app.calls.confirms.length, 1);
-  assert.match(app.calls.confirms[0], /Xác nhận đã đọc và kiểm tra 2 đơn/);
+  assert.match(app.calls.confirms[0], /Đã chọn 2\/2 đơn/);
+  assert.match(app.calls.confirms[0], /1 đơn có cảnh báo \(Hoa\)/);
   assert.equal(app.calls.saves[0][1].name, 'Hoa');
   assert.equal(app.calls.saves[0][1].price, 225);
 });
@@ -112,6 +126,8 @@ test('automatic AI keeps verified gross amount and deposit notes, with one confi
   assert.equal(card.querySelector('.qo-detail').hidden, false);
   assert.match(card.querySelector('[data-qo-issues]').textContent, /đơn giá trong nội dung gốc/);
   assert.equal(app.document.querySelectorAll('[data-qo-review]').length, 0);
+  assert.equal(card.querySelector('[data-qo-select]').checked, false);
+  choose(app, card);
   assert.equal(app.calls.confirms.length, 0);
   app.click('quickOrderSave'); await flush();
   assert.equal(app.calls.confirms.length, 1);
@@ -129,7 +145,7 @@ test('unresolved AI arithmetic stays unselectable even with a candidate price or
   assert.equal(app.calls.ai.length, 1);
   assert.equal(app.document.querySelector('[data-qo-field="amountVnd"]').value, '');
   assert.match(app.document.querySelector('[data-qo-issues]').textContent, /Chưa rõ số lượng/);
-  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 0 đơn');
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 0/1 đơn');
   assert.equal(app.byId('quickOrderSave').disabled, true);
   app.click('quickOrderSave'); await flush();
   assert.equal(app.calls.saves.length, 0);
@@ -140,12 +156,14 @@ test('AI failure preserves correct local results and leaves unresolved fields ed
   const app = boot(); app.paste('Lan\tSon Dior 340k\nHoa lấy kem 225k nha'); await flush();
   assert.equal(app.calls.ai.length, 1);
   assert.equal(app.document.querySelectorAll('.qo-card').length, 2);
-  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1 đơn');
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1/2 đơn');
   assert.match(app.byId('quickOrderMessage').textContent, /vẫn được giữ/);
   const field = app.document.querySelectorAll('[data-qo-field="name"]')[1];
   assert.equal(field.closest('fieldset').disabled, false);
   app.input(field.id, 'Hoa');
-  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 2 đơn');
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1/2 đơn');
+  choose(app, field.closest('.qo-card'));
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 2/2 đơn');
 });
 
 test('session change aborts a scan and a late AI response cannot restore another account drafts', async () => {
@@ -248,7 +266,7 @@ test('demo UI stays entirely local and never calls the production save adapter o
 
  test('canceling batch confirmation never writes and missing prices stay unselectable', async () => {
  const app = boot(); app.paste('Lan\tSon Dior 340k\nHoa\tKem'); await flush();
- assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1 đơn');
+ assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1/2 đơn');
  app.ctx.confirm = prompt => { app.calls.confirms.push(prompt); return false; };
  app.click('quickOrderSave'); await flush();
  assert.equal(app.calls.confirms.length, 1);
@@ -277,7 +295,7 @@ test('V4 collapses valid cards and learns only explicitly approved whole-product
   next.paste('Hoa\tDior 029 ub 350k'); await flush();
   assert.equal(next.document.querySelector('[data-qo-field="item"]').value, 'Dior 029 ub');
 });
-test('V4 shows arithmetic in notes and opens warning cards by default', async () => {
+test('V4 shows arithmetic separately and keeps payment details in notes', async () => {
   const app = boot();
   app.paste('Ngọc lấy Dior 029 và 009 mỗi cây 340k, thêm túi 50k, cọc 200k, mai ship COD'); await flush();
   assert.equal(app.calls.ai.length, 0);
@@ -293,7 +311,7 @@ test('one customer with four bullet products is one quick order and does not cal
   app.paste('Nhi Khúc\t- Son Dior 001 unbox 340k\n- Son Romand 08 165k\n- Son Dior 029 unbox 340k\n- Son dưỡng dâu 50k\nTổng 895k'); await flush();
   assert.equal(app.calls.ai.length, 0);
   assert.equal(app.document.querySelectorAll('.qo-card').length, 1);
-  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1 đơn');
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1/1 đơn');
   assert.match(app.byId('quickOrderTotal').textContent, /895\.000/);
   assert.equal(app.document.querySelector('[data-qo-field="name"]').value, 'Nhi Khúc');
   assert.equal(app.document.querySelector('[data-qo-field="item"]').value, 'Son Dior 001 unbox + Son Romand 08 + Son Dior 029 unbox + Son dưỡng dâu');
@@ -315,4 +333,175 @@ test('V5 displays full order total rather than outstanding COD and saves one con
   assert.equal(app.calls.confirms.length,1);
   assert.equal(app.calls.saves[0].length,1);
   assert.equal(app.calls.saves[0][0].price,2130);
+});
+
+const kieu = 'Thu Kiều\n- Son Dior 029 unbox + túi hãng 380k\n- Son Dior 009 fullbox 550k';
+const yen = 'Yen Trang IG\n- Son Dior 009 unbox';
+
+test('the two source bundles reach one batch intact, including a nonzero commission and an explicit zero', async () => {
+  const app = boot();
+  app.paste(kieu + '\n' + yen + ' + túi 380k'); await flush();
+  assert.equal(app.calls.ai.length, 0);
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 2/2 đơn');
+  const commission = app.document.querySelector('[data-qo-field="commissionVnd"]');
+  app.input(commission.id, '15');
+  assert.match(app.byId('quickOrderCommission').textContent, /15\.000/);
+  assert.match(app.byId('quickOrderTotal').textContent, /1\.310\.000/);
+  assert.match(app.byId('quickOrderRemaining').textContent, /0 chưa chọn · 0 cần xem lại/);
+  assert.match(app.byId('quickOrderSaveHint').textContent, /1 đơn đã chọn có hoa hồng 0/);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.confirms.length, 1);
+  assert.match(app.calls.confirms[0], /2\/2 đơn\nTổng tiền đơn 1\.310\.000.*\nTổng hoa hồng 15\.000/);
+  assert.match(app.calls.confirms[0], /Giữ hoa hồng 0.*1 đơn/);
+  assert.equal(app.calls.saves[0][0].note, '');
+  assert.deepEqual(app.calls.saves[0].map(r => [r.name, r.item, r.price, r.commission]), [
+    ['Thu Kiều', 'Son Dior 029 unbox + túi hãng + Son Dior 009 fullbox', 930, 15000],
+    ['Yen Trang IG', 'Son Dior 009 unbox + túi', 380, 0]
+  ]);
+});
+
+test('unpriced accessories and mismatched totals cannot be selected with a batch button or a synthetic change', async () => {
+  const app = boot();
+  app.paste(yen + ' 340k + túi\n' + kieu + '\nTổng 380k'); await flush();
+  const cards = app.document.querySelectorAll('.qo-card');
+  assert.equal(cards.length, 2);
+  for (const card of cards) {
+    assert.equal(card.querySelector('[data-qo-field="amountVnd"]').value, '');
+    assert.equal(card.querySelector('[data-qo-select]').disabled, true);
+    assert.ok(card.querySelector('.qo-source').hasAttribute('open'));
+    choose(app, card);
+  }
+  app.click('quickOrderSelect'); app.click('quickOrderSelectReview'); app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.confirms.length, 0);
+  assert.equal(app.calls.saves.length, 0);
+  app.input(cards[0].querySelector('[data-qo-field="amountVnd"]').id, '380');
+  assert.equal(cards[0].querySelector('[data-qo-select]').checked, false);
+  choose(app, cards[0]);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.saves[0].length, 1);
+  assert.equal(app.calls.saves[0][0].price, 380);
+  assert.match(app.calls.confirms[0], /Còn 1 đơn chưa lưu/);
+  assert.equal(app.window.quickOrderState.hasPending(), true);
+});
+
+test('editing a bundle to drop an accessory or overwrite its price reopens the source and clears selection', async () => {
+  const app = boot();
+  app.paste(yen + ' + túi 380k'); await flush();
+  const card = app.document.querySelector('.qo-card');
+  app.input(card.querySelector('[data-qo-field="item"]').id, 'Son Dior 009 unbox');
+  assert.match(card.querySelector('[data-qo-issues]').textContent, /thiếu túi/);
+  assert.equal(card.querySelector('[data-qo-select]').checked, false);
+  assert.equal(card.querySelector('.qo-detail').hidden, false);
+  assert.ok(card.querySelector('.qo-source').hasAttribute('open'));
+  choose(app, card);
+  app.input(card.querySelector('[data-qo-field="amountVnd"]').id, '340');
+  assert.equal(card.querySelector('[data-qo-select]').checked, false);
+  assert.match(card.querySelector('[data-qo-issues]').textContent, /380\.000/);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.saves.length, 0);
+});
+
+test('one explicit opt-in can select multiple complete AI drafts, then one OK saves the whole batch', async () => {
+  const app = boot({ fetchAI: aiResponse });
+  app.paste('Lan\tSon 340k\nHoa lấy kem 225k nha\nHoa lấy kem 225k nhé'); await flush();
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1/3 đơn');
+  assert.match(app.byId('quickOrderSelectReview').textContent, /2 đơn có cảnh báo/);
+  app.click('quickOrderSelectReview');
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 3/3 đơn');
+  assert.equal(app.calls.confirms.length, 0);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.confirms.length, 1);
+  assert.match(app.calls.confirms[0], /2 đơn có cảnh báo/);
+  assert.equal(app.calls.saves[0].length, 3);
+});
+
+test('AI omissions and the 21st segment remain on screen across cancellation and partial saves', async () => {
+  const app = boot({fetchAI: request => ({ok: true, json: async () => ({
+    segments: request.body.segments.map(s => ({id: s.id, drafts: [], remainingText: s.sourceText}))
+  })})});
+  const unknown = Array.from({length: 21}, (_, i) => 'Khách ' + (i + 1) + '\tSon chưa rõ giá');
+  app.paste(['Lan\tSon 340k', 'Mai\tKem 550k', ...unknown].join('\n')); await flush();
+  assert.equal(app.calls.ai.length, 1);
+  assert.equal(app.calls.ai[0].body.segments.length, 20);
+  const cards = app.document.querySelectorAll('.qo-card');
+  assert.equal(cards.length, 23);
+  assert.match(cards[2].textContent, /chưa xử lý đủ/);
+  assert.match(cards[22].textContent, /đã đủ 20 đoạn/);
+  assert.equal(cards[22].querySelector('.qo-source pre').textContent, unknown[20]);
+  choose(app, cards[1], false);
+  app.input(cards[0].querySelector('[data-qo-field="commissionVnd"]').id, '15');
+  app.input(cards[1].querySelector('[data-qo-field="commissionVnd"]').id, '25');
+  assert.equal(app.byId('quickOrderSelected').textContent, 'Đã chọn 1/23 đơn');
+  assert.match(app.byId('quickOrderRemaining').textContent, /22 chưa chọn · 21 cần xem lại · 21 chưa xử lý/);
+  app.ctx.confirm = text => { app.calls.confirms.push(text); return app.calls.confirms.length > 1; };
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.saves.length, 0);
+  assert.match(app.calls.confirms[0], /1\/23 đơn\nTổng tiền đơn 340\.000.*\nTổng hoa hồng 15\.000/);
+  assert.match(app.calls.confirms[0], /Còn 22 đơn chưa lưu, trong đó 21 chưa xử lý/);
+  assert.doesNotMatch(app.calls.confirms[0], /25\.000|40\.000 ₫\n22 chưa chọn|Giữ hoa hồng/);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.saves[0].length, 1);
+  assert.equal(app.calls.saves[0][0].commission, 15000);
+  assert.match(app.byId('quickOrderSuccess').textContent, /Còn 22 đơn chưa lưu/);
+  assert.equal(app.document.querySelectorAll('.qo-card.needs-review').length, 21);
+  assert.equal(app.window.quickOrderState.hasPending(), true);
+  app.click('quickOrderSelect'); app.click('quickOrderSave'); await flush();
+  assert.deepEqual(app.calls.saves[1].map(r => r.name), ['Mai']);
+  assert.match(app.calls.confirms.at(-1), /Đã lưu 1/);
+  assert.match(app.calls.confirms.at(-1), /Tổng hoa hồng 25\.000/);
+  assert.match(app.calls.confirms.at(-1), /Còn 21 đơn chưa lưu/);
+});
+
+test('a failed or partial response leaves incomplete originals visible and outside bulk selection', async () => {
+  for (const fetchAI of [undefined, request => ({ ok: true, json: async () => ({ segments: [] }) }),
+    request => ({ok: true, json: async () => ({segments: request.body.segments.map(segment => ({
+      id: segment.id, remainingText: 'chưa rõ', drafts: []
+    }))})})]) {
+    const app = boot({ fetchAI });
+    app.paste('Lan\tSon 340k\nHoa lấy kem 225k nha'); await flush();
+    const card = app.document.querySelectorAll('.qo-card')[1];
+    assert.equal(card.querySelector('[data-qo-badge]').textContent, 'Chưa xử lý');
+    assert.equal(card.querySelector('.qo-source pre').textContent, 'Hoa lấy kem 225k nha');
+    app.click('quickOrderSelectReview'); app.click('quickOrderSave'); await flush();
+    assert.match(app.calls.confirms[0], /Còn 1 đơn chưa lưu, trong đó 1 chưa xử lý/);
+    assert.deepEqual(app.calls.saves[0].map(r => r.name), ['Lan']);
+  }
+});
+
+test('a partial save retry keeps the selected import IDs, pending warnings and exact commission after reload', async () => {
+  const storage = new Map();
+  const app = boot({ storage, importRows: async () => { throw new Error('network'); } });
+  app.paste(kieu + '\n' + yen + ' 340k + túi'); await flush();
+  app.input(app.document.querySelector('[data-qo-field="commissionVnd"]').id, '15');
+  app.click('quickOrderSave'); await flush();
+  const next = boot({ storage });
+  assert.match(next.byId('quickOrderSelected').textContent, /1\/2/);
+  assert.match(next.byId('quickOrderCommission').textContent, /15\.000/);
+  next.click('quickOrderSave'); await flush();
+  assert.deepEqual(next.calls.saves[0], app.calls.saves[0]);
+  assert.equal(next.calls.saves[0].length, 1);
+  assert.equal(next.calls.confirms.length, 0);
+  assert.equal(next.window.quickOrderState.hasPending(), true);
+  assert.equal(next.document.querySelector('.qo-card.needs-review .qo-source pre').textContent, yen + ' 340k + túi');
+});
+
+test('neither initial selection nor select-valid includes a structural warning, even with populated fields', async () => {
+  const warnings = ['unparsed_text', 'multiple_money', 'ambiguous_price_scope', 'unaccounted_money', 'total_mismatch', 'ai_review'];
+  const app = boot({ demo: true, parse: text => {
+    const { drafts } = parser.parse(text);
+    warnings.forEach((code, index) => drafts[index].issues.push({ code, message: 'Kiểm tra ' + code }));
+    return { drafts };
+  }});
+  app.paste(Array.from({ length: warnings.length + 1 }, (_, i) => 'Khách ' + i + '\tSon 100k').join('\n')); await flush();
+  app.click('quickOrderSelect'); app.click('quickOrderSelect');
+  const cards = [...app.document.querySelectorAll('.qo-card')];
+  for (const card of cards.slice(0, -1)) {
+    assert.equal(card.querySelector('[data-qo-select]').checked, false);
+    assert.ok(card.querySelector('.qo-source').hasAttribute('open'));
+  }
+  assert.equal(cards.at(-1).querySelector('[data-qo-select]').checked, true);
+  app.click('quickOrderSave'); await flush();
+  assert.equal(app.calls.confirms.length, 1);
+  assert.match(app.calls.confirms[0], /6 chưa chọn · 6 cần xem lại/);
+  assert.equal(app.calls.saves[0].length, 1);
 });

@@ -409,7 +409,8 @@ test('inline priced bundles sum exactly without splitting shared-price accessori
     assert.equal(row.pay, 'COD');
     assert.equal(row.del, 'Chưa giao');
     assert.deepEqual(codes(row), ['calculated_total']);
-    assert.match(row.note, /Tổng đơn:/);
+    assert.match(row.calculation, /Tổng đơn:/);
+    assert.doesNotMatch(row.note, /Tổng đơn:/);
   }
   const singleBundle = one('Lan\t- Son YSL 11 - túi 730K (SHIP COD - ĐÃ ĐẶT HÀNG)');
   assert.equal(singleBundle.amountVnd, 730000);
@@ -479,4 +480,113 @@ test('unlabeled multiple-item price remains ambiguous with the quantity preserve
     assert.equal(Object.hasOwn(row, 'quantity'), false);
   }
 });
+const kieu = 'Thu Kiều\n- Son Dior 029 unbox + túi hãng 380k\n- Son Dior 009 fullbox 550k';
+const trang = 'Yen Trang IG\n- Son Dior 009 unbox';
+
+test('a standalone customer owns every priced line, with or without list markers', () => {
+  for (const marker of ['- ', '• ', '● ', '– ', '']) {
+    const source = kieu.replaceAll('- ', marker);
+    const { drafts } = parser.parse(source);
+    assert.equal(drafts.length, 1);
+    const [row] = drafts;
+    assert.equal(row.name, 'Thu Kiều');
+    assert.equal(row.item, 'Son Dior 029 unbox + túi hãng + Son Dior 009 fullbox');
+    assert.equal(row.amountVnd, 930000);
+    assert.equal(row.sourceText, source);
+    assert.deepEqual(codes(row), ['calculated_total']);
+    assert.match(row.calculation, /380\.000.*550\.000.*930\.000/);
+    assert.equal(row.note, '');
+  }
+});
+
+test('the position of an accessory relative to its price matters, including a separately stated total', () => {
+  for (const base of [trang, trang.replace('\n', '\t')]) {
+    const bundle = one(base + ' + túi 380k');
+    assert.equal(bundle.item, 'Son Dior 009 unbox + túi');
+    assert.equal(bundle.amountVnd, 380000);
+    assert.deepEqual(codes(bundle), []);
+    const incomplete = one(base + ' 340k + túi');
+    assert.equal(incomplete.item, bundle.item);
+    assert.equal(incomplete.amountVnd, null);
+    assert.ok(codes(incomplete).includes('ambiguous_price_scope'));
+    assert.ok(codes({ ...incomplete, reviewed: true }).includes('missing_price'));
+    for (const tail of ['\nTổng 380k', ', tổng 380k', ' Tổng: 380k']) {
+      const row = one(base + ' 340k + túi' + tail);
+      assert.equal(row.amountVnd, 380000);
+      assert.equal(row.item, bundle.item);
+      assert.ok(!codes(row).includes('total_mismatch'));
+    }
+  }
+});
+
+test('adjacent lists keep repeated items, status, totals and source on their own customer', () => {
+  for (const gap of ['\n', '\n\n']) for (const marker of ['- ', '']) {
+    const same = kieu.replaceAll('- ', marker);
+    const second = same.replace('Thu Kiều', 'Yen Trang IG');
+    const third = same.replace('Thu Kiều', 'Lan') + '\n(SHIP COD - ĐÃ ĐẶT HÀNG)\nTổng 930k';
+    const fourth = 'Vy\t- Kem 90k\n- Son 110k\nTổng 200k';
+    const list = [same, second + '\nTổng 930k\n(SHIP COD - ĐÃ ĐẶT HÀNG)', third, fourth];
+    const { drafts } = parser.parse(list.join(gap));
+    assert.deepEqual(drafts.map(d => d.sourceText), list);
+    assert.deepEqual(drafts.map(d => [d.name, d.amountVnd]), [['Thu Kiều', 930000], ['Yen Trang IG', 930000], ['Lan', 930000], ['Vy', 200000]]);
+    for (const row of drafts.slice(1, 3)) {
+      assert.equal(row.pay, 'COD');
+      assert.equal(row.del, 'Chưa giao');
+      assert.match(row.note, /ĐÃ ĐẶT HÀNG/);
+      assert.deepEqual(codes(row), []);
+    }
+  }
+  const mismatch = one(kieu + '\nTổng 380k');
+  assert.equal(mismatch.amountVnd, null);
+  assert.ok(codes(mismatch).includes('total_mismatch'));
+});
+
+test('multiline financial instructions are separate from line prices and collections never reduce the order', () => {
+  for (const marker of ['', '- ']) {
+    const source = kieu + '\n' + ['Cọc 200k', 'Phí ship 30k', 'Giảm giá 10k', 'Thu COD 750k', 'Tổng 950k'].map(line => marker + line).join('\n');
+    const { drafts } = parser.parse(source);
+    assert.equal(drafts.length, 1);
+    const [d] = drafts;
+    assert.equal(d.amountVnd, 950000);
+    assert.equal(d.pay, 'COD');
+    assert.doesNotMatch(d.item, /cọc|ship|giảm|thu COD/i);
+    assert.match(d.note, /200k/);
+    assert.match(d.note, /750k/);
+    assert.equal(one(source.replace('750k', '950k')).amountVnd, null);
+    assert.equal(one(source.replace('950k', '930k')).amountVnd, null);
+  }
+  assert.equal(one(kieu + '\n- thu COD 40k túi').amountVnd, 930000);
+  for (const tail of ['- cọc 1000k', 'Ship 30k\nShip 20k', '- đã giảm 50k', '- 550k', '- túi chưa rõ giá', 'Tổng tạm 930k']) {
+    const row = one(kieu + '\n' + tail);
+    assert.equal(row.amountVnd, null, tail);
+    assert.ok(codes(row).some(code => ['unparsed_text', 'unaccounted_money', 'total_mismatch'].includes(code)), tail);
+  }
+});
+
+test('an unassigned price or item cannot hide in a column or a multiline total', () => {
+  for (const text of ['Lan\tSon 380k\t\tKem 550k\n- Tẩy trang 120k', 'Lan\n- Son 380k\n- 550k\nTổng 380k', 'Lan\tSon 380k\n- Kem 550k\nGhi chú: 50k']) {
+    const row = one(text);
+    assert.equal(row.sourceText, text);
+    assert.ok(codes(row).includes('unaccounted_money'), text);
+  }
+});
+
+test('a payment, an unpriced continuation or a quantity line cannot supply a false total', () => {
+  for (const source of ['Lan\nCọc 100k', 'Lan\n- Ship 30k', 'Lan\tCọc 100k\n- Son 340k', 'Lan\nSon 100k\nSố lượng: 2', 'Lan\tSon\t340k + túi']) {
+    const d = one(source);
+    assert.equal(d.amountVnd, null, source);
+    assert.ok(codes(d).includes('missing_price'), source);
+  }
+  const added = one(trang + ' 340k\n+ túi');
+  assert.equal(added.item, 'Son Dior 009 unbox + túi');
+  assert.equal(added.amountVnd, null);
+  assert.ok(codes(added).includes('ambiguous_price_scope'));
+  for (const text of [trang + ' 340k + túi\nTổng 300k', kieu + '\n- Kem\nTổng 380k']) {
+    const d = one(text);
+    assert.equal(d.amountVnd, null);
+    assert.ok(codes(d).includes('total_mismatch'));
+  }
+  assert.equal(one('Mai\n- Son\nGiá: 340k\n- Kem\nGiá: 120k').amountVnd, 460000);
+});
+
 console.log('\n' + checks + ' parser checks passed.');
